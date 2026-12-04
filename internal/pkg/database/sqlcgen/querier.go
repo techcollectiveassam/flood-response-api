@@ -24,7 +24,7 @@ type Querier interface {
 	GetDisasterByRefID(ctx context.Context, refID uuid.UUID) (GetDisasterByRefIDRow, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 	GetReliefRequestByRefID(ctx context.Context, refID uuid.UUID) (GetReliefRequestByRefIDRow, error)
-	GetReliefRequestCategory(ctx context.Context, arg GetReliefRequestCategoryParams) (GetReliefRequestCategoryRow, error)
+	GetReliefRequestCategoryByCode(ctx context.Context, arg GetReliefRequestCategoryByCodeParams) (GetReliefRequestCategoryByCodeRow, error)
 	GetSOSRequestByTrackingID(ctx context.Context, trackingID uuid.UUID) (GetSOSRequestByTrackingIDRow, error)
 	IncrementReportCount(ctx context.Context, id int64) (int32, error)
 	IncrementSOSReportCount(ctx context.Context, id int64) (IncrementSOSReportCountRow, error)

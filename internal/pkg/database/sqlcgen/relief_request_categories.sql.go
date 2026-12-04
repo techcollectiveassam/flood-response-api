@@ -9,35 +9,30 @@ import (
 	"context"
 )
 
-const getReliefRequestCategory = `-- name: GetReliefRequestCategory :one
+const getReliefRequestCategoryByCode = `-- name: GetReliefRequestCategoryByCode :one
 SELECT id, disaster_id, code, name
 FROM relief_request_categories
 WHERE disaster_id = $1
+  AND code = $2
   AND is_active
   AND deleted_at IS NULL
-  AND CASE
-      WHEN $2::text <> '' THEN code = $2
-      ELSE id = $3
-  END
-LIMIT 1
 `
 
-type GetReliefRequestCategoryParams struct {
-	DisasterID   int32  `json:"disaster_id"`
-	CategoryCode string `json:"category_code"`
-	CategoryID   int32  `json:"category_id"`
+type GetReliefRequestCategoryByCodeParams struct {
+	DisasterID int32  `json:"disaster_id"`
+	Code       string `json:"code"`
 }
 
-type GetReliefRequestCategoryRow struct {
+type GetReliefRequestCategoryByCodeRow struct {
 	ID         int32  `json:"id"`
 	DisasterID int32  `json:"disaster_id"`
 	Code       string `json:"code"`
 	Name       string `json:"name"`
 }
 
-func (q *Queries) GetReliefRequestCategory(ctx context.Context, arg GetReliefRequestCategoryParams) (GetReliefRequestCategoryRow, error) {
-	row := q.db.QueryRow(ctx, getReliefRequestCategory, arg.DisasterID, arg.CategoryCode, arg.CategoryID)
-	var i GetReliefRequestCategoryRow
+func (q *Queries) GetReliefRequestCategoryByCode(ctx context.Context, arg GetReliefRequestCategoryByCodeParams) (GetReliefRequestCategoryByCodeRow, error) {
+	row := q.db.QueryRow(ctx, getReliefRequestCategoryByCode, arg.DisasterID, arg.Code)
+	var i GetReliefRequestCategoryByCodeRow
 	err := row.Scan(
 		&i.ID,
 		&i.DisasterID,

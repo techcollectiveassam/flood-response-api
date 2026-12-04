@@ -14,15 +14,15 @@ import (
 )
 
 var (
-	ErrDisasterNotFound       = apperror.NotFound("disaster_not_found", "disaster not found")
-	ErrReliefRequestNotFound  = apperror.NotFound("relief_request_not_found", "relief request not found")
-	ErrCategoryNotFound       = apperror.NotFound("relief_request_category_not_found", "relief request category not found")
+	ErrDisasterNotFound      = apperror.NotFound("disaster_not_found", "disaster not found")
+	ErrReliefRequestNotFound = apperror.NotFound("relief_request_not_found", "relief request not found")
+	ErrCategoryNotFound      = apperror.NotFound("relief_request_category_not_found", "relief request category not found")
 )
 
 type Repository interface {
 	Create(ctx context.Context, r *ReliefRequest) error
 	GetByRefID(ctx context.Context, refID uuid.UUID) (*ReliefRequest, error)
-	GetCategory(ctx context.Context, disasterID int32, categoryCode string, categoryID int32) (*Category, error)
+	GetCategoryByCode(ctx context.Context, disasterID int32, categoryCode string) (*Category, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 }
 
@@ -47,11 +47,10 @@ func (r *PostgresRepository) GetDisasterIDByRefID(ctx context.Context, refID uui
 	return id, nil
 }
 
-func (r *PostgresRepository) GetCategory(ctx context.Context, disasterID int32, categoryCode string, categoryID int32) (*Category, error) {
-	row, err := r.queries.GetReliefRequestCategory(ctx, sqlcgen.GetReliefRequestCategoryParams{
-		DisasterID:   disasterID,
-		CategoryCode: categoryCode,
-		CategoryID:   categoryID,
+func (r *PostgresRepository) GetCategoryByCode(ctx context.Context, disasterID int32, categoryCode string) (*Category, error) {
+	row, err := r.queries.GetReliefRequestCategoryByCode(ctx, sqlcgen.GetReliefRequestCategoryByCodeParams{
+		DisasterID: disasterID,
+		Code:       categoryCode,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
