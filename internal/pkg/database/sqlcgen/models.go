@@ -232,6 +232,95 @@ func (ns NullDisasterType) Value() (driver.Value, error) {
 	return string(ns.DisasterType), nil
 }
 
+type ReliefRequestStatus string
+
+const (
+	ReliefRequestStatusPending      ReliefRequestStatus = "pending"
+	ReliefRequestStatusAcknowledged ReliefRequestStatus = "acknowledged"
+	ReliefRequestStatusInProgress   ReliefRequestStatus = "in_progress"
+	ReliefRequestStatusResolved     ReliefRequestStatus = "resolved"
+	ReliefRequestStatusRejected     ReliefRequestStatus = "rejected"
+	ReliefRequestStatusClosed       ReliefRequestStatus = "closed"
+)
+
+func (e *ReliefRequestStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ReliefRequestStatus(s)
+	case string:
+		*e = ReliefRequestStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ReliefRequestStatus: %T", src)
+	}
+	return nil
+}
+
+type NullReliefRequestStatus struct {
+	ReliefRequestStatus ReliefRequestStatus `json:"relief_request_status"`
+	Valid               bool                `json:"valid"` // Valid is true if ReliefRequestStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullReliefRequestStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ReliefRequestStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ReliefRequestStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullReliefRequestStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ReliefRequestStatus), nil
+}
+
+type ReliefRequestUrgency string
+
+const (
+	ReliefRequestUrgencyLow    ReliefRequestUrgency = "low"
+	ReliefRequestUrgencyMedium ReliefRequestUrgency = "medium"
+	ReliefRequestUrgencyHigh   ReliefRequestUrgency = "high"
+)
+
+func (e *ReliefRequestUrgency) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ReliefRequestUrgency(s)
+	case string:
+		*e = ReliefRequestUrgency(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ReliefRequestUrgency: %T", src)
+	}
+	return nil
+}
+
+type NullReliefRequestUrgency struct {
+	ReliefRequestUrgency ReliefRequestUrgency `json:"relief_request_urgency"`
+	Valid                bool                 `json:"valid"` // Valid is true if ReliefRequestUrgency is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullReliefRequestUrgency) Scan(value interface{}) error {
+	if value == nil {
+		ns.ReliefRequestUrgency, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ReliefRequestUrgency.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullReliefRequestUrgency) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ReliefRequestUrgency), nil
+}
+
 type SosStatus string
 
 const (
@@ -330,6 +419,37 @@ type Disaster struct {
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
 	RefID       uuid.UUID          `json:"ref_id"`
+}
+
+type ReliefRequest struct {
+	ID            int64                `json:"id"`
+	RefID         uuid.UUID            `json:"ref_id"`
+	DisasterID    int32                `json:"disaster_id"`
+	CategoryID    int32                `json:"category_id"`
+	Description   *string              `json:"description"`
+	Urgency       ReliefRequestUrgency `json:"urgency"`
+	Status        ReliefRequestStatus  `json:"status"`
+	PeopleCount   *int32               `json:"people_count"`
+	Location      interface{}          `json:"location"`
+	Address       *string              `json:"address"`
+	ContactMobile *string              `json:"contact_mobile"`
+	RequesterName *string              `json:"requester_name"`
+	CreatedBy     *string              `json:"created_by"`
+	CreatedAt     time.Time            `json:"created_at"`
+	UpdatedAt     time.Time            `json:"updated_at"`
+}
+
+type ReliefRequestCategory struct {
+	ID          int32              `json:"id"`
+	DisasterID  int32              `json:"disaster_id"`
+	Code        string             `json:"code"`
+	Name        string             `json:"name"`
+	Description *string            `json:"description"`
+	Metadata    []byte             `json:"metadata"`
+	IsActive    bool               `json:"is_active"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
 }
 
 type SosRequest struct {
