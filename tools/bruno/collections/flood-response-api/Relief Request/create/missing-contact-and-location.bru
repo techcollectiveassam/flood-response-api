@@ -1,0 +1,28 @@
+meta {
+  name: Create relief request - missing contact_mobile and location
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "description": "Needs help but no contact or location provided"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+  res.body.error.message: eq either contact_mobile or location is required
+}

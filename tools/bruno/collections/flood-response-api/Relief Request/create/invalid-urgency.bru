@@ -1,0 +1,36 @@
+meta {
+  name: Create relief request - invalid urgency
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "critical",
+    "contact_mobile": "9999999999"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+}
+
+tests {
+  test("invalid urgency is reported as validation error", function() {
+    const err = res.getBody().error;
+    const field = err.details.find(d => d.field === 'urgency');
+    expect(field).to.be.an('object');
+    expect(field.message).to.equal('urgency must be one of [low medium high]');
+  });
+}

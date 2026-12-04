@@ -23,6 +23,11 @@ type Location struct {
 }
 
 func (r CreateReliefRequestRequest) Validate() error {
+	hasMobile := r.ContactMobile != ""
+	hasLocation := r.Location != nil && (r.Location.Latitude != nil || r.Location.Longitude != nil)
+	if !hasMobile && !hasLocation {
+		return apperror.BadRequest("invalid_request_body", "either contact_mobile or location is required")
+	}
 	if r.PeopleCount != nil && *r.PeopleCount < 0 {
 		return apperror.BadRequest("invalid_request_body", "people_count must be non-negative")
 	}
@@ -67,7 +72,6 @@ type ReliefRequestResponse struct {
 }
 
 type CategoryResponse struct {
-	ID   int32  `json:"id"`
 	Code string `json:"code"`
 	Name string `json:"name"`
 }
@@ -77,7 +81,6 @@ func toReliefRequestResponse(r *ReliefRequest) ReliefRequestResponse {
 		RefID:         r.RefID.String(),
 		DisasterRefID: r.DisasterRefID.String(),
 		Category: CategoryResponse{
-			ID:   r.CategoryID,
 			Code: r.CategoryCode,
 			Name: r.CategoryName,
 		},

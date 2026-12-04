@@ -1,0 +1,47 @@
+meta {
+  name: Create relief request - valid with mobile and location
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "description": "Family stranded, needs food and drinking water",
+    "people_count": 4,
+    "location": {
+      "latitude": 26.29,
+      "longitude": 91.8
+    },
+    "address": "Near river bank, Ward 3",
+    "contact_mobile": "9999999999",
+    "requester_name": "Rakesh"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("create returns the relief request", function() {
+    const data = res.getBody().data;
+    expect(data).to.have.property('ref_id');
+    expect(data).to.have.property('disaster_ref_id');
+    expect(data).to.have.property('urgency', 'high');
+    expect(data).to.have.property('status', 'pending');
+    expect(data).to.have.property('category');
+    expect(data.category).to.have.property('code', 'food');
+    expect(data.category).to.not.have.property('id');
+  });
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Get Relief Request
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/relief-requests/{{reliefRequestRefId}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("returns the relief request", function() {
+    const data = res.getBody().data;
+    expect(data).to.have.property('ref_id', bru.getEnvVar("reliefRequestRefId"));
+    expect(data).to.have.property('disaster_ref_id');
+    expect(data).to.have.property('category');
+    expect(data.category).to.have.property('code');
+    expect(data).to.have.property('urgency');
+    expect(data).to.have.property('status');
+  });
+}

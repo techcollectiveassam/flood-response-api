@@ -1,0 +1,32 @@
+meta {
+  name: Create relief request - invalid latitude
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "contact_mobile": "9999999999",
+    "location": {
+      "latitude": 999,
+      "longitude": 91.8
+    }
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_location
+  res.body.error.message: eq latitude must be within -90..90 and longitude within -180..180
+}

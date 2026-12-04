@@ -1,0 +1,29 @@
+meta {
+  name: Create relief request - negative people_count
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "contact_mobile": "9999999999",
+    "people_count": -1
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+  res.body.error.message: eq people_count must be non-negative
+}
