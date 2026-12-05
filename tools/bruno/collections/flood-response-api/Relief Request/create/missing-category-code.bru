@@ -1,0 +1,35 @@
+meta {
+  name: Create relief request - missing category_code
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "urgency": "high",
+    "contact_mobile": "9999999999"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+}
+
+tests {
+  test("missing category_code is reported as validation error", function() {
+    const err = res.getBody().error;
+    const field = err.details.find(d => d.field === 'category_code');
+    expect(field).to.be.an('object');
+    expect(field.message).to.equal('category_code is required');
+  });
+}

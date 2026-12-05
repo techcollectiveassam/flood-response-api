@@ -1,0 +1,27 @@
+meta {
+  name: Create relief request - nonexistent disaster
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "00000000-0000-0000-0000-000000000000",
+    "category_code": "food",
+    "urgency": "high",
+    "contact_mobile": "9999999999"
+  }
+}
+
+assert {
+  res.status: eq 404
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq disaster_not_found
+}

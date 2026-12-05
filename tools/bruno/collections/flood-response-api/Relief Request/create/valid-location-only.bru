@@ -1,0 +1,42 @@
+meta {
+  name: Create relief request - valid location only (no mobile)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "description": "Stranded family, location shared but no phone",
+    "people_count": 3,
+    "location": {
+      "latitude": 26.29,
+      "longitude": 91.8
+    },
+    "address": "Near river bank, Ward 3"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("create succeeds without mobile when location is present", function() {
+    const data = res.getBody().data;
+    expect(data).to.have.property('ref_id');
+    expect(data).to.have.property('status', 'pending');
+    expect(data.location).to.eql({ latitude: 26.29, longitude: 91.8 });
+    expect(data).to.not.have.property('contact_mobile');
+  });
+}

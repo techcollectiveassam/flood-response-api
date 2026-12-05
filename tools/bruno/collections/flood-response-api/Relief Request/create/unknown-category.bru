@@ -1,0 +1,27 @@
+meta {
+  name: Create relief request - unknown category code
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "not_a_real_category",
+    "urgency": "high",
+    "contact_mobile": "9999999999"
+  }
+}
+
+assert {
+  res.status: eq 404
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq relief_request_category_not_found
+}

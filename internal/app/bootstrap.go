@@ -4,6 +4,7 @@ import (
 	"github.com/techcollectiveassam/flood-response-api/internal/app/affectedarea"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/commandcenter"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/disaster"
+	"github.com/techcollectiveassam/flood-response-api/internal/app/reliefrequest"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/sos"
 )
 
@@ -13,6 +14,7 @@ type Features struct {
 	Disaster      *disaster.Module
 	SOS           *sos.Module
 	CommandCenter *commandcenter.Module
+	ReliefRequest *reliefrequest.Module
 }
 
 func NewFeatures(application *Application) *Features {
@@ -29,6 +31,9 @@ func NewFeatures(application *Application) *Features {
 			application.Config,
 		),
 		CommandCenter: commandcenter.New(
+			application.DB,
+		),
+		ReliefRequest: reliefrequest.New(
 			application.DB,
 		),
 	}
