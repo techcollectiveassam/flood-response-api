@@ -1,0 +1,30 @@
+meta {
+  name: Create relief request - invalid location missing longitude
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/api/v1/relief-requests
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{disasterRefId}}",
+    "category_code": "food",
+    "urgency": "high",
+    "location": {
+      "latitude": 26.29
+    }
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_location
+  res.body.error.message: eq latitude and longitude must be provided together
+}

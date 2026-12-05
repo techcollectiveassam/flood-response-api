@@ -2,8 +2,8 @@ openapi: 3.1.0
 info:
   title: Flood Response API
   description: |
-    API for reporting and managing disasters, flood-affected areas, and SOS
-    requests during flood response operations in Assam.
+    API for reporting and managing disasters, flood-affected areas, SOS
+    requests, and relief requests during flood response operations in Assam.
   version: 1.0.0
 servers:
   - url: "{baseUrl}"
@@ -26,6 +26,8 @@ tags:
     description: Affected area reports and matching
   - name: sos
     description: SOS requests and deduplication
+  - name: relief-requests
+    description: Relief requests for disaster response
 paths:
   /health:
     get:
@@ -332,6 +334,68 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/relief-requests:
+    post:
+      tags: [relief-requests]
+      operationId: createReliefRequest
+      summary: Create a relief request
+      description: |
+        Creates a relief request for a disaster. The category is resolved by
+        `category_code` and must belong to the same disaster and be active.
+        At least one of `contact_mobile` or `location` (latitude/longitude) is
+        required. `status` is set by the system to `pending`; `created_by` is
+        not accepted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReliefRequestRequest"
+            example:
+              disaster_ref_id: 3f2a9c1e-7b4d-4e2a-9c1e-5d6f7a8b9c0d
+              category_code: food
+              urgency: high
+              description: Family stranded, needs food and drinking water
+              people_count: 4
+              location:
+                latitude: 26.29
+                longitude: 91.8
+              address: Near river bank, Ward 3
+              contact_mobile: "9999999999"
+              requester_name: Rakesh
+      responses:
+        "201":
+          description: Relief request created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReliefRequestData"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ReliefRequestCreateNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/relief-requests/{ref_id}:
+    get:
+      tags: [relief-requests]
+      operationId: getReliefRequestByRefID
+      summary: Get a relief request by ref_id
+      parameters:
+        - $ref: "#/components/parameters/ReliefRequestRefID"
+      responses:
+        "200":
+          description: Relief request retrieved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReliefRequestData"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ReliefRequestNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
 components:
   parameters:
     SOSTrackingId:
@@ -357,6 +421,16 @@ components:
       in: path
       required: true
       description: Public reference id of the affected area
+      schema:
+        type: string
+        format: uuid
+        example: 3f2a9c1e-7b4d-4e2a-9c1e-5d6f7a8b9c0d
+
+    ReliefRequestRefID:
+      name: ref_id
+      in: path
+      required: true
+      description: Public reference id of the relief request
       schema:
         type: string
         format: uuid
@@ -440,6 +514,37 @@ components:
                 error:
                   code: command_center_not_found
                   message: command center not found
+    ReliefRequestNotFound:
+      description: No relief request exists for the supplied ref_id
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: relief_request_not_found
+              message: relief request not found
+    ReliefRequestCreateNotFound:
+      description: |
+        The referenced disaster or category could not be resolved. The category
+        must exist for the same disaster and be active (not soft-deleted).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            unknownDisaster:
+              summary: The disaster_ref_id matches no disaster
+              value:
+                error:
+                  code: disaster_not_found
+                  message: disaster not found
+            unknownCategory:
+              summary: The category_code does not match an active category for the disaster
+              value:
+                error:
+                  code: relief_request_category_not_found
+                  message: relief request category not found
   schemas:
     HealthStatus:
       type: object
@@ -799,6 +904,99 @@ components:
             $ref: "#/components/schemas/SOS"
         pagination:
           $ref: "#/components/schemas/Pagination"
+    ReliefRequestLocation:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        latitude:
+          type: number
+        longitude:
+          type: number
+    CreateReliefRequestRequest:
+      type: object
+      required: [disaster_ref_id, category_code, urgency]
+      properties:
+        disaster_ref_id:
+          type: string
+          format: uuid
+        category_code:
+          type: string
+          description: Category code for the disaster (recommended public identifier)
+        urgency:
+          $ref: "#/components/schemas/ReliefRequestUrgency"
+        description:
+          type: string
+        people_count:
+          type: integer
+          minimum: 0
+        location:
+          anyOf:
+            - $ref: "#/components/schemas/ReliefRequestLocation"
+            - type: "null"
+        address:
+          type: string
+        contact_mobile:
+          type: string
+        requester_name:
+          type: string
+    ReliefRequestUrgency:
+      type: string
+      enum: [low, medium, high]
+    ReliefRequestStatus:
+      type: string
+      enum: [pending, acknowledged, in_progress, resolved, rejected, closed]
+      description: Set by the system on create (defaults to pending).
+    ReliefRequestCategory:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+    ReliefRequest:
+      type: object
+      required: [ref_id, disaster_ref_id, category, urgency, status, created_at, updated_at]
+      properties:
+        ref_id:
+          type: string
+          format: uuid
+        disaster_ref_id:
+          type: string
+          format: uuid
+        category:
+          $ref: "#/components/schemas/ReliefRequestCategory"
+        urgency:
+          $ref: "#/components/schemas/ReliefRequestUrgency"
+        status:
+          $ref: "#/components/schemas/ReliefRequestStatus"
+        description:
+          type: string
+        people_count:
+          type: integer
+          format: int32
+        location:
+          anyOf:
+            - $ref: "#/components/schemas/ReliefRequestLocation"
+            - type: "null"
+        address:
+          type: string
+        contact_mobile:
+          type: string
+        requester_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ReliefRequestData:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/ReliefRequest"
     Pagination:
       type: object
       required: [page, limit, total, total_pages]
