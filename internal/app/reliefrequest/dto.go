@@ -1,6 +1,8 @@
 package reliefrequest
 
 import (
+	"strings"
+
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/timeutil"
 )
@@ -23,7 +25,7 @@ type Location struct {
 }
 
 func (r CreateReliefRequestRequest) Validate() error {
-	hasMobile := r.ContactMobile != ""
+	hasMobile := strings.TrimSpace(r.ContactMobile) != ""
 	hasLocation := r.Location != nil && (r.Location.Latitude != nil || r.Location.Longitude != nil)
 	if !hasMobile && !hasLocation {
 		return apperror.BadRequest("invalid_request_body", "either contact_mobile or location is required")

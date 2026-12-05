@@ -45,4 +45,7 @@ docker-compose.override.yml
 __debug*
 
 # bruno
-tools/bruno/collections/flood-response-api/environments/local.bru
+tools/bruno/collections/flood-response-api/environments/*
+!tools/bruno/collections/flood-response-api/environments/ci.bru
+!tools/bruno/collections/flood-response-api/environments/local.bru.example
+!tools/bruno/collections/flood-response-api/environments/staging.bru

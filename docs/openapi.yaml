@@ -906,6 +906,7 @@ components:
           $ref: "#/components/schemas/Pagination"
     ReliefRequestLocation:
       type: object
+      required: [latitude, longitude]
       properties:
         latitude:
           type: number

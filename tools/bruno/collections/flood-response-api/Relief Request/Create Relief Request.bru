@@ -16,6 +16,12 @@ script:post-response {
   }
 }
 
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}
+
 body:json {
   {
     "disaster_ref_id": "{{disasterRefId}}",
