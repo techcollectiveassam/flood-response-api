@@ -59,7 +59,17 @@ make migrate-up
 
 `make migrate-up` starts the `db` service if it isn't already running, then applies every pending migration with [Goose](https://github.com/pressly/goose). Check what has and hasn't been applied with `make migrate-status`.
 
-### 4. Verify the API is healthy
+### 4. (Optional) Load the demo dataset
+
+The demo command seeds a realistic, historical Assam 2022 flood response into the already-running database. It does not create `.env`, start containers, or apply migrations:
+
+```bash
+make demo-setup
+```
+
+It prints a disaster `ref_id`; set `VITE_DISASTER_REF_ID` to that value in the web app, or try `GET /api/v1/disasters/<ref_id>/command-center`. Re-running the command is a no-op; `make demo-remove` deletes only the tracked demo rows, and `make demo-reset` removes and reseeds them. See [docs/demo-setup.md](docs/demo-setup.md) for data sources, configuration, and troubleshooting.
+
+### 5. Verify the API is healthy
 
 ```bash
 curl http://localhost:8080/health
@@ -73,7 +83,7 @@ Expected response:
 }
 ```
 
-### 5. Explore the API with Bruno
+### 6. Explore the API with Bruno
 
 The repository tracks a versioned [Bruno](https://www.usebruno.com/) collection covering every endpoint — no external API client setup needed.
 
@@ -89,7 +99,7 @@ The repository tracks a versioned [Bruno](https://www.usebruno.com/) collection 
 5. Run the **Disaster** folder first — it captures the reference `disasterRefId` (creating a disaster if the database is empty). Later requests use it automatically.
 6. Run a single request, a folder, or the whole collection.
 
-### 6. Browse the API reference
+### 7. Browse the API reference
 
 A Redocly page is served by the app:
 
@@ -99,7 +109,7 @@ http://localhost:8080/docs
 
 It is generated from `docs/openapi.yaml` — regenerate with `make docs-build` after editing the spec.
 
-### 7. Stop the stack
+### 8. Stop the stack
 
 ```bash
 make down
@@ -123,6 +133,15 @@ Every command below can be run two ways — the `make` target or the plain `dock
 - **Stop the application** — `make app-down` *or* `docker compose down`
 
 The `app` container runs [Air](https://github.com/air-verse/air), which watches Go files and restarts the API after changes.
+
+### Demo data
+
+- **Seed the demo dataset** — `make demo-setup` *or* `docker compose exec -T app go run ./cmd/demo-setup`
+- **Remove tracked demo rows only** — `make demo-remove` *or* `docker compose exec -T app go run ./cmd/demo-setup --remove`
+- **Remove tracked demo rows and reseed** — `make demo-reset` *or* `docker compose exec -T app go run ./cmd/demo-setup --reset`
+- **Run the demo integration test** — `make demo-e2e`
+
+`demo-setup`, `demo-remove`, and `demo-reset` require the dev stack to be running and migrations to be applied; they never start containers or run migrations. `demo-e2e` boots an isolated stack, seeds it, checks idempotency and reset behavior, smoke-tests the API, removes the demo data, and tears everything down. It is not part of `make verify`.
 
 ### Testing
 
@@ -209,5 +228,9 @@ Docker Compose provides development environment variables automatically from `.e
 | `POSTGRES_PASSWORD` | PostgreSQL password | `techcollectiveassam` |
 | `POSTGRES_PORT` | Exposed PostgreSQL port | `5432` |
 | `MIGRATIONS_DIR` | Migrations directory | `internal/pkg/database/migrations` |
+| `DEMO_DATASET` | Demo dataset key (read by `demo-setup`) | `assam-2022` |
+| `DEMO_CACHE_DIR` | Demo source download cache | `.demo-cache` |
+| `DEMO_DATA_URL` | Optional demo source URL override (requires SHA-256) | unset |
+| `DEMO_DATA_SHA256` | Optional demo source SHA-256 override | unset |
 
 See `.env-example` for the full development configuration.

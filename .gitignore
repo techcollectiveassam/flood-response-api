@@ -38,6 +38,9 @@ Thumbs.db
 tmp/
 temp/
 
+# Demo dataset cache
+.demo-cache/
+
 # Docker
 docker-compose.override.yml
 

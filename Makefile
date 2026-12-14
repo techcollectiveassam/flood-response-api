@@ -1,4 +1,4 @@
-.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e
+.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e demo-setup demo-remove demo-reset demo-e2e
 
 # Load .env so MIGRATIONS_DIR etc. are available if needed locally
 ifneq (,$(wildcard .env))
@@ -64,6 +64,20 @@ docs-build: ## Regenerate the embedded Redoc page (internal/api/docs/static) fro
 bruno-local-env: ## Generate the Bruno local environment from local.bru.example
 	cp tools/bruno/collections/flood-response-api/environments/local.bru.example tools/bruno/collections/flood-response-api/environments/local.bru
 	@echo "Created tools/bruno/collections/flood-response-api/environments/local.bru — edit it with your machine's values."
+
+## --- Demo data (requires the dev stack and applied migrations) ---
+
+demo-setup: ## Seed the demo dataset into the running dev database
+	docker compose exec -T app go run ./cmd/demo-setup $(DEMO_ARGS)
+
+demo-remove: ## Remove tracked demo rows without reseeding
+	docker compose exec -T app go run ./cmd/demo-setup --remove $(DEMO_ARGS)
+
+demo-reset: ## Remove tracked demo rows and reseed them
+	docker compose exec -T app go run ./cmd/demo-setup --reset $(DEMO_ARGS)
+
+demo-e2e: ## Run the demo seed integration test against an isolated stack
+	./scripts/demo-e2e.sh
 
 ## --- Testing ---
 

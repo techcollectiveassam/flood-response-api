@@ -1,0 +1,54 @@
+{
+  "key": "assam-2022",
+  "version": "2022.06.21-eos-rs-v1",
+  "disaster": {
+    "name": "[DEMO] Assam Floods 2022",
+    "description": "[DEMO] Historical demonstration of the Assam floods of May-July 2022. Affected-area polygons are derived from the EOS-RS Sentinel-1 Flood Proxy Map for 21 June 2022 (CC BY). Reports, SOS requests and relief requests are synthetic and illustrative only.",
+    "type": "flood",
+    "status": "resolved",
+    "starts_at": "2022-05-13T00:00:00Z",
+    "ends_at": "2022-07-15T23:59:59Z"
+  },
+  "source": {
+    "url": "https://data.humdata.org/dataset/1b40edc8-0a30-407b-be3c-7111e8e7c7f2/resource/5700017a-3153-4ac5-bc30-7e7419fe5770/download/eos-rs_20220621_fpm_s1_india_floods_v0.3.zip",
+    "sha256": "7eec1bfd8eb3827d03da9174f84a5a0b5e9959c3c1d40990b0e76854ea5b79cb",
+    "format": "zip",
+    "max_bytes": 104857600
+  },
+  "districts_file": "districts.geojson",
+  "places_file": "places.json",
+  "min_area_hectares": 25,
+  "max_affected_areas": 15,
+  "severity_thresholds": {
+    "critical_hectares": 3000,
+    "high_hectares": 1000,
+    "medium_hectares": 300
+  },
+  "generation": {
+    "seed": 20220621,
+    "reports_per_area_min": 1,
+    "reports_per_area_max": 5,
+    "sos_min": 28,
+    "sos_max": 34,
+    "relief_requests_min": 32,
+    "relief_requests_max": 38,
+    "points_per_area": 40
+  },
+  "attribution": [
+    {
+      "name": "EOS-RS Sentinel-1 Flood Proxy Map, India, 21 June 2022",
+      "url": "https://data.humdata.org/dataset/eos-rs-india-floods-jun-2022",
+      "license": "CC BY"
+    },
+    {
+      "name": "Contains modified Copernicus Sentinel data (2022), processed by ESA and analysed by the Earth Observatory of Singapore - Remote Sensing Lab (EOS-RS)",
+      "url": "https://www.earthobservatory.sg/",
+      "license": "Copernicus Sentinel Data Terms"
+    },
+    {
+      "name": "Assam district boundaries based on Census 2011 / DataMeet community maps",
+      "url": "https://github.com/datameet/maps",
+      "license": "CC BY 2.5 India"
+    }
+  ]
+}
