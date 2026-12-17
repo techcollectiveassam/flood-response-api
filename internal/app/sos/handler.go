@@ -1,15 +1,26 @@
 package sos
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/pagination"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/response"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/validation"
+)
+
+const sosMapCacheControl = "public, max-age=60, s-maxage=60"
+
+var (
+	sosMapDefaultStatuses = []string{StatusReported, StatusActive}
+	sosMapAllowedStatuses = []string{StatusReported, StatusActive, StatusResolved}
 )
 
 type Handler struct {
@@ -83,6 +94,65 @@ func (h *Handler) ListSOS(c *gin.Context) {
 		TotalPages: pagination.TotalPages(result.Total, limit),
 	}
 	response.Paginated(c, http.StatusOK, items, paginationResp)
+}
+
+func (h *Handler) ListSOSMap(c *gin.Context) {
+	logger := logging.FromContext(c.Request.Context())
+
+	params, err := mapapi.Parse(
+		c.Query("disaster_ref_id"),
+		c.Query("bbox"),
+		c.Query("zoom"),
+		c.Query("status"),
+		sosMapDefaultStatuses,
+		sosMapAllowedStatuses,
+	)
+	if err != nil {
+		logger.Warn("list sos map: invalid query params", "error", err)
+		response.Error(c, err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+
+	result, err := h.service.ListSOSMap(ctx, params)
+	if err != nil {
+		if apperror.HTTPStatus(err) >= 500 {
+			logger.Error("list sos map failed", "error", err)
+		}
+		response.Error(c, err)
+		return
+	}
+
+	if result.Clustered {
+		items := make([]SOSMapClusterResponse, 0, len(result.Clusters))
+		for _, cluster := range result.Clusters {
+			items = append(items, toSOSMapClusterResponse(cluster))
+		}
+		writeSOSMapResponse(c, items, result.Matching, result.Truncated)
+		return
+	}
+
+	items := make([]SOSMapPointResponse, 0, len(result.Points))
+	for _, point := range result.Points {
+		items = append(items, toSOSMapPointResponse(point))
+	}
+	writeSOSMapResponse(c, items, result.Matching, result.Truncated)
+}
+
+// writeSOSMapResponse applies the byte budget, then writes the {data, meta}
+// envelope with ETag/Cache-Control handling.
+func writeSOSMapResponse[T any](c *gin.Context, items []T, matching int64, truncated bool) {
+	items, trimmed := response.TrimToBudget(items, mapapi.MaxUncompressedBytes)
+	truncated = truncated || trimmed
+
+	dataJSON, err := json.Marshal(items)
+	if err != nil {
+		response.Error(c, apperror.Internal(apperror.CodeInternalError, "internal server error"))
+		return
+	}
+	mapapi.Write(c, http.StatusOK, dataJSON, len(items), matching, truncated, sosMapCacheControl)
 }
 
 func (h *Handler) GetSOSByTrackingID(c *gin.Context) {

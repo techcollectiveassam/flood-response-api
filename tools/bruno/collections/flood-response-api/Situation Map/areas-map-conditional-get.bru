@@ -1,0 +1,26 @@
+meta {
+  name: Affected areas map - conditional GET returns 304
+  type: http
+  seq: 21
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=12
+  body: none
+  auth: none
+}
+
+headers {
+  If-None-Match: {{mapAreasEtag}}
+}
+
+assert {
+  res.status: eq 304
+}
+
+tests {
+  test("revalidation with the cached ETag returns not modified", function() {
+    expect(res.status).to.equal(304);
+    expect(res.getHeader('etag')).to.equal(bru.getEnvVar("mapAreasEtag"));
+  });
+}

@@ -231,6 +231,146 @@ func (q *Queries) IncrementSOSReportCount(ctx context.Context, id int64) (Increm
 	return i, err
 }
 
+const listSOSMapClusters = `-- name: ListSOSMapClusters :many
+SELECT COUNT(*) AS point_count,
+       ROUND(AVG(ST_X(s.geom))::numeric, 3)::double precision AS longitude,
+       ROUND(AVG(ST_Y(s.geom))::numeric, 3)::double precision AS latitude,
+       CAST(SUM(COUNT(*)) OVER () AS bigint) AS matching_total
+FROM (
+    SELECT geom, $7::double precision AS cell
+    FROM sos_requests
+    WHERE disaster_id = $1
+      AND status = ANY($2::text[]::sos_status[])
+      AND geom IS NOT NULL
+      AND ST_Intersects(geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
+) s
+GROUP BY ST_SnapToGrid(s.geom, s.cell, s.cell)
+ORDER BY point_count DESC
+LIMIT $8
+`
+
+type ListSOSMapClustersParams struct {
+	DisasterID       int32       `json:"disaster_id"`
+	Column2          []string    `json:"column_2"`
+	StMakeenvelope   interface{} `json:"st_makeenvelope"`
+	StMakeenvelope_2 interface{} `json:"st_makeenvelope_2"`
+	StMakeenvelope_3 interface{} `json:"st_makeenvelope_3"`
+	StMakeenvelope_4 interface{} `json:"st_makeenvelope_4"`
+	Column7          float64     `json:"column_7"`
+	Limit            int32       `json:"limit"`
+}
+
+type ListSOSMapClustersRow struct {
+	PointCount    int64   `json:"point_count"`
+	Longitude     float64 `json:"longitude"`
+	Latitude      float64 `json:"latitude"`
+	MatchingTotal int64   `json:"matching_total"`
+}
+
+func (q *Queries) ListSOSMapClusters(ctx context.Context, arg ListSOSMapClustersParams) ([]ListSOSMapClustersRow, error) {
+	rows, err := q.db.Query(ctx, listSOSMapClusters,
+		arg.DisasterID,
+		arg.Column2,
+		arg.StMakeenvelope,
+		arg.StMakeenvelope_2,
+		arg.StMakeenvelope_3,
+		arg.StMakeenvelope_4,
+		arg.Column7,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSOSMapClustersRow{}
+	for rows.Next() {
+		var i ListSOSMapClustersRow
+		if err := rows.Scan(
+			&i.PointCount,
+			&i.Longitude,
+			&i.Latitude,
+			&i.MatchingTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSOSMapPoints = `-- name: ListSOSMapPoints :many
+SELECT ROUND(ST_X(geom)::numeric, 3)::double precision AS longitude,
+       ROUND(ST_Y(geom)::numeric, 3)::double precision AS latitude,
+       status::text AS status,
+       report_count,
+       created_at,
+       COUNT(*) OVER () AS matching_total
+FROM sos_requests
+WHERE disaster_id = $1
+  AND status = ANY($2::text[]::sos_status[])
+  AND geom IS NOT NULL
+  AND ST_Intersects(geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
+ORDER BY created_at DESC, id DESC
+LIMIT $7
+`
+
+type ListSOSMapPointsParams struct {
+	DisasterID       int32       `json:"disaster_id"`
+	Column2          []string    `json:"column_2"`
+	StMakeenvelope   interface{} `json:"st_makeenvelope"`
+	StMakeenvelope_2 interface{} `json:"st_makeenvelope_2"`
+	StMakeenvelope_3 interface{} `json:"st_makeenvelope_3"`
+	StMakeenvelope_4 interface{} `json:"st_makeenvelope_4"`
+	Limit            int32       `json:"limit"`
+}
+
+type ListSOSMapPointsRow struct {
+	Longitude     float64   `json:"longitude"`
+	Latitude      float64   `json:"latitude"`
+	Status        string    `json:"status"`
+	ReportCount   int32     `json:"report_count"`
+	CreatedAt     time.Time `json:"created_at"`
+	MatchingTotal int64     `json:"matching_total"`
+}
+
+func (q *Queries) ListSOSMapPoints(ctx context.Context, arg ListSOSMapPointsParams) ([]ListSOSMapPointsRow, error) {
+	rows, err := q.db.Query(ctx, listSOSMapPoints,
+		arg.DisasterID,
+		arg.Column2,
+		arg.StMakeenvelope,
+		arg.StMakeenvelope_2,
+		arg.StMakeenvelope_3,
+		arg.StMakeenvelope_4,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSOSMapPointsRow{}
+	for rows.Next() {
+		var i ListSOSMapPointsRow
+		if err := rows.Scan(
+			&i.Longitude,
+			&i.Latitude,
+			&i.Status,
+			&i.ReportCount,
+			&i.CreatedAt,
+			&i.MatchingTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSOSRequests = `-- name: ListSOSRequests :many
 SELECT id,
        tracking_id,

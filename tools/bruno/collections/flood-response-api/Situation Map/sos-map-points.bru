@@ -1,0 +1,57 @@
+meta {
+  name: SOS map - masked points at high zoom
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=15
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+  res.body.meta: isJson
+}
+
+tests {
+  test("returns only SOS with a location, as individual points", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').with.lengthOf(2);
+    body.data.forEach(function(point) {
+      expect(point.type).to.equal('point');
+      expect(point.status).to.equal('reported');
+      expect(point).to.have.property('report_count');
+      expect(point).to.have.property('created_at');
+    });
+    expect(body.meta.returned).to.equal(2);
+    expect(body.meta.matching).to.equal(2);
+    expect(body.meta.truncated).to.equal(false);
+    expect(body.meta).to.have.property('generated_at');
+  });
+
+  test("coordinates are masked to three decimals", function() {
+    res.getBody().data.forEach(function(point) {
+      expect(point.latitude * 1000).to.equal(Math.round(point.latitude * 1000));
+      expect(point.longitude * 1000).to.equal(Math.round(point.longitude * 1000));
+    });
+  });
+
+  test("never exposes reporter data, messages, or tracking ids", function() {
+    res.getBody().data.forEach(function(point) {
+      expect(point).to.not.have.property('reporter_mobile');
+      expect(point).to.not.have.property('message');
+      expect(point).to.not.have.property('tracking_id');
+    });
+  });
+
+  test("sets cache headers and captures the ETag", function() {
+    expect(res.getHeader('cache-control')).to.include('max-age=60');
+    const etag = res.getHeader('etag');
+    expect(etag).to.be.a('string').and.not.empty;
+    bru.setEnvVar("mapSosEtag", etag);
+  });
+}

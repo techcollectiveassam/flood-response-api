@@ -1,0 +1,25 @@
+meta {
+  name: SOS map - missing bbox is rejected
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id={{mapDisasterRefId}}&zoom=15
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_query_params
+}
+
+tests {
+  test("bbox is required", function() {
+    const err = res.getBody().error;
+    expect(err.message).to.include('bbox is required');
+  });
+}

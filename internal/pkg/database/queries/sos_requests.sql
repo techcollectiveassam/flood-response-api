@@ -75,3 +75,35 @@ SELECT id,
        reporter_mobile, message, status, report_count, created_at, updated_at
 FROM sos_requests
 WHERE tracking_id = $1;
+
+-- name: ListSOSMapPoints :many
+SELECT ROUND(ST_X(geom)::numeric, 3)::double precision AS longitude,
+       ROUND(ST_Y(geom)::numeric, 3)::double precision AS latitude,
+       status::text AS status,
+       report_count,
+       created_at,
+       COUNT(*) OVER () AS matching_total
+FROM sos_requests
+WHERE disaster_id = $1
+  AND status = ANY($2::text[]::sos_status[])
+  AND geom IS NOT NULL
+  AND ST_Intersects(geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
+ORDER BY created_at DESC, id DESC
+LIMIT $7;
+
+-- name: ListSOSMapClusters :many
+SELECT COUNT(*) AS point_count,
+       ROUND(AVG(ST_X(s.geom))::numeric, 3)::double precision AS longitude,
+       ROUND(AVG(ST_Y(s.geom))::numeric, 3)::double precision AS latitude,
+       CAST(SUM(COUNT(*)) OVER () AS bigint) AS matching_total
+FROM (
+    SELECT geom, $7::double precision AS cell
+    FROM sos_requests
+    WHERE disaster_id = $1
+      AND status = ANY($2::text[]::sos_status[])
+      AND geom IS NOT NULL
+      AND ST_Intersects(geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
+) s
+GROUP BY ST_SnapToGrid(s.geom, s.cell, s.cell)
+ORDER BY point_count DESC
+LIMIT $8;

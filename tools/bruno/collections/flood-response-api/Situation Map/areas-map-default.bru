@@ -1,0 +1,50 @@
+meta {
+  name: Affected areas map - default viewport
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=12
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+  res.body.meta: isJson
+}
+
+tests {
+  test("returns only areas with geometry, severity first", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').with.lengthOf(2);
+    expect(body.data[0].severity).to.equal('high');
+    expect(body.data[0].geometry.type).to.equal('Polygon');
+    expect(body.data[1].geometry.type).to.equal('Point');
+    expect(body.meta.returned).to.equal(2);
+    expect(body.meta.matching).to.equal(2);
+    expect(body.meta.truncated).to.equal(false);
+    expect(body.meta).to.have.property('generated_at');
+  });
+
+  test("never exposes reporter data or free-text descriptions", function() {
+    res.getBody().data.forEach(function(area) {
+      expect(area).to.not.have.property('description');
+      expect(area).to.not.have.property('reporter');
+      expect(area).to.have.property('ref_id');
+      expect(area).to.have.property('disaster_ref_id');
+      expect(area).to.have.property('verification_status');
+      expect(area).to.have.property('report_count');
+    });
+  });
+
+  test("sets cache headers and captures the ETag", function() {
+    expect(res.getHeader('cache-control')).to.include('max-age=300');
+    const etag = res.getHeader('etag');
+    expect(etag).to.be.a('string').and.not.empty;
+    bru.setEnvVar("mapAreasEtag", etag);
+  });
+}

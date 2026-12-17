@@ -29,7 +29,10 @@ type Querier interface {
 	IncrementReportCount(ctx context.Context, id int64) (int32, error)
 	IncrementSOSReportCount(ctx context.Context, id int64) (IncrementSOSReportCountRow, error)
 	ListAffectedAreas(ctx context.Context, arg ListAffectedAreasParams) ([]ListAffectedAreasRow, error)
+	ListAffectedAreasMap(ctx context.Context, arg ListAffectedAreasMapParams) ([]ListAffectedAreasMapRow, error)
 	ListDisasters(ctx context.Context) ([]ListDisastersRow, error)
+	ListSOSMapClusters(ctx context.Context, arg ListSOSMapClustersParams) ([]ListSOSMapClustersRow, error)
+	ListSOSMapPoints(ctx context.Context, arg ListSOSMapPointsParams) ([]ListSOSMapPointsRow, error)
 	ListSOSRequests(ctx context.Context, arg ListSOSRequestsParams) ([]ListSOSRequestsRow, error)
 	UpdateAreaSeverity(ctx context.Context, arg UpdateAreaSeverityParams) (AffectedAreaSeverity, error)
 }

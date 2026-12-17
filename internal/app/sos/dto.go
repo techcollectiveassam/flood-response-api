@@ -26,6 +26,45 @@ type SOSResponse struct {
 	CreatedAt      string    `json:"created_at"`
 }
 
+// SOSMapPointResponse is the public-map representation of one SOS request:
+// masked coordinates only, never reporter mobile, message, or tracking id.
+type SOSMapPointResponse struct {
+	Type        string  `json:"type"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	Status      string  `json:"status"`
+	ReportCount int32   `json:"report_count"`
+	CreatedAt   string  `json:"created_at"`
+}
+
+// SOSMapClusterResponse is one aggregated cluster at low zoom.
+type SOSMapClusterResponse struct {
+	Type      string  `json:"type"`
+	Count     int64   `json:"count"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
+func toSOSMapPointResponse(p *SOSMapPoint) SOSMapPointResponse {
+	return SOSMapPointResponse{
+		Type:        "point",
+		Latitude:    p.Latitude,
+		Longitude:   p.Longitude,
+		Status:      p.Status,
+		ReportCount: p.ReportCount,
+		CreatedAt:   timeutil.FormatUTC(p.CreatedAt),
+	}
+}
+
+func toSOSMapClusterResponse(c *SOSMapCluster) SOSMapClusterResponse {
+	return SOSMapClusterResponse{
+		Type:      "cluster",
+		Count:     c.Count,
+		Latitude:  c.Latitude,
+		Longitude: c.Longitude,
+	}
+}
+
 func toSOSResponse(s *SOS) SOSResponse {
 	resp := SOSResponse{
 		TrackingID:     s.TrackingID.String(),

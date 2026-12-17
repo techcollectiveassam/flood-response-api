@@ -1,0 +1,28 @@
+meta {
+  name: Setup affected area - text only (excluded from map)
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/affected-areas
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{mapDisasterRefId}}",
+    "location": {
+      "source": "text",
+      "description": "Map drill text-only area"
+    },
+    "severity": "medium"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}

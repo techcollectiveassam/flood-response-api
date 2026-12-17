@@ -2,6 +2,7 @@ package affectedarea
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database/sqlcgen"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 )
 
 var (
@@ -24,6 +26,7 @@ type Repository interface {
 	UpdateAreaSeverity(ctx context.Context, id int64, severity string) error
 	IncrementReportCount(ctx context.Context, id int64) error
 	ListAffectedAreas(ctx context.Context, page, limit int) ([]*AffectedArea, int64, error)
+	ListAffectedAreasMap(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, tolerance float64, limit int) ([]*AffectedAreaMapItem, int64, error)
 	GetAffectedAreaByRefID(ctx context.Context, refID uuid.UUID) (*AffectedArea, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 }
@@ -169,6 +172,54 @@ func (r *PostgresRepository) ListAffectedAreas(ctx context.Context, page, limit 
 	}
 
 	return areas, total, nil
+}
+
+// geometryJSON renders a sqlc-scanned GeoJSON value (string, []byte, or a
+// decoded JSON value) back to JSON text.
+func geometryJSON(value any) string {
+	if text := database.GeometryToText(value); text != "" {
+		return text
+	}
+	if value == nil {
+		return ""
+	}
+	b, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func (r *PostgresRepository) ListAffectedAreasMap(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, tolerance float64, limit int) ([]*AffectedAreaMapItem, int64, error) {
+	rows, err := r.queries.ListAffectedAreasMap(ctx, sqlcgen.ListAffectedAreasMapParams{
+		DisasterID:       disasterID,
+		Column2:          statuses,
+		StMakeenvelope:   bbox.MinLng,
+		StMakeenvelope_2: bbox.MinLat,
+		StMakeenvelope_3: bbox.MaxLng,
+		StMakeenvelope_4: bbox.MaxLat,
+		Column7:          tolerance,
+		Limit:            int32(limit),
+	})
+	if err != nil {
+		return nil, 0, database.TranslateError(err)
+	}
+
+	items := make([]*AffectedAreaMapItem, len(rows))
+	var matching int64
+	for i, row := range rows {
+		items[i] = &AffectedAreaMapItem{
+			RefID:              row.RefID,
+			DisasterRefID:      row.DisasterRefID,
+			Location:           database.TextValue(row.Location),
+			Geometry:           geometryJSON(row.Geometry),
+			Severity:           row.Severity,
+			VerificationStatus: row.VerificationStatus,
+			ReportCount:        int64(row.ReportCount),
+		}
+		matching = row.MatchingTotal
+	}
+	return items, matching, nil
 }
 
 func (r *PostgresRepository) GetAffectedAreaByRefID(ctx context.Context, refID uuid.UUID) (*AffectedArea, error) {

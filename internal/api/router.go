@@ -15,12 +15,13 @@ import (
 
 func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []string) *gin.Engine {
 	router := gin.New()
-	router.Use(middleware.LoggingMiddleware(logger), gin.Recovery())
+	router.Use(middleware.LoggingMiddleware(logger), middleware.GzipMiddleware(), gin.Recovery())
 	if len(allowedOrigins) > 0 {
 		router.Use(cors.New(cors.Config{
-			AllowOrigins: allowedOrigins,
-			AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodOptions},
-			AllowHeaders: []string{"Content-Type"},
+			AllowOrigins:  allowedOrigins,
+			AllowMethods:  []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+			AllowHeaders:  []string{"Content-Type"},
+			ExposeHeaders: []string{"ETag"},
 		}))
 	}
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {

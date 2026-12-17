@@ -61,3 +61,34 @@ SELECT a.id, a.ref_id, a.description, a.disaster_id, d.ref_id AS disaster_ref_id
 FROM affected_areas a
 JOIN disasters d ON d.id = a.disaster_id
 WHERE a.ref_id = $1;
+
+-- name: ListAffectedAreasMap :many
+SELECT a.ref_id, d.ref_id AS disaster_ref_id, a.location,
+       CASE
+           WHEN a.geom IS NOT NULL
+                AND NOT ST_IsEmpty(ST_SimplifyPreserveTopology(a.geom, $7::double precision))
+               THEN ST_AsGeoJSON(ST_SimplifyPreserveTopology(a.geom, $7::double precision))::jsonb
+           WHEN a.centroid IS NOT NULL
+               THEN ST_AsGeoJSON(a.centroid)::jsonb
+           WHEN a.geom IS NOT NULL
+               THEN ST_AsGeoJSON(a.geom)::jsonb
+       END AS geometry,
+       a.severity::text AS severity,
+       a.verification_status::text AS verification_status,
+       a.report_count,
+       COUNT(*) OVER () AS matching_total
+FROM affected_areas a
+JOIN disasters d ON d.id = a.disaster_id
+WHERE a.disaster_id = $1
+  AND a.verification_status = ANY($2::text[]::affected_area_verification_status[])
+  AND (ST_Intersects(a.geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
+       OR ST_Intersects(a.centroid, ST_MakeEnvelope($3, $4, $5, $6, 4326)))
+ORDER BY CASE a.severity
+             WHEN 'critical' THEN 4
+             WHEN 'high' THEN 3
+             WHEN 'medium' THEN 2
+             WHEN 'low' THEN 1
+             ELSE 0
+         END DESC,
+         a.report_count DESC, a.created_at DESC, a.id DESC
+LIMIT $8;
