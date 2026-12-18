@@ -29,6 +29,10 @@ type Querier interface {
 	IncrementReportCount(ctx context.Context, id int64) (int32, error)
 	IncrementSOSReportCount(ctx context.Context, id int64) (IncrementSOSReportCountRow, error)
 	ListAffectedAreas(ctx context.Context, arg ListAffectedAreasParams) ([]ListAffectedAreasRow, error)
+	// The `location` label column is deliberately not selected: for text-source
+	// reports locationLabel copies the free-text description in verbatim, and the
+	// table does not record the source, so the label cannot be shown publicly
+	// without risking that disclosure.
 	ListAffectedAreasMap(ctx context.Context, arg ListAffectedAreasMapParams) ([]ListAffectedAreasMapRow, error)
 	ListDisasters(ctx context.Context) ([]ListDisastersRow, error)
 	ListSOSMapClusters(ctx context.Context, arg ListSOSMapClustersParams) ([]ListSOSMapClustersRow, error)

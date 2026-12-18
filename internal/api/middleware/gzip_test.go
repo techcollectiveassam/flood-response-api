@@ -19,9 +19,20 @@ func gzipTestRouter() *gin.Engine {
 	router := gin.New()
 	router.Use(GzipMiddleware())
 	body := strings.Repeat("x", 2048)
-	router.GET("/api/v1/map/sos", func(c *gin.Context) { c.String(http.StatusOK, body) })
+	router.GET("/api/v1/map/sos", func(c *gin.Context) {
+		c.Header("ETag", `"abc123"`)
+		c.String(http.StatusOK, body)
+	})
 	router.GET("/api/v1/sos", func(c *gin.Context) { c.String(http.StatusOK, body) })
 	router.GET("/api/v1/map/small", func(c *gin.Context) { c.String(http.StatusOK, "tiny") })
+	router.GET("/api/v1/map/conditional", func(c *gin.Context) {
+		c.Header("ETag", `"abc123"`)
+		if c.GetHeader("If-None-Match") == `"abc123"` {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.String(http.StatusOK, body)
+	})
 	return router
 }
 
@@ -35,6 +46,8 @@ func TestGzipMiddlewareCompressesMapResponses(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
+	assert.Contains(t, w.Header().Get("Vary"), "Accept-Encoding")
+	assert.Equal(t, `"abc123-gzip"`, w.Header().Get("ETag"), "gzip variant gets a distinct strong ETag")
 
 	zr, err := gzip.NewReader(bytes.NewReader(w.Body.Bytes()))
 	require.NoError(t, err)
@@ -55,9 +68,58 @@ func TestGzipMiddlewareSkipsNonMapAndSmallBodies(t *testing.T) {
 		assert.Empty(t, w.Header().Get("Content-Encoding"), path)
 	}
 
-	// Without Accept-Encoding: gzip, map responses stay plain.
+	// Without Accept-Encoding: gzip, map responses stay plain but still
+	// carry Vary so caches cannot reuse them for gzip-capable requests.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	assert.Empty(t, w.Header().Get("Content-Encoding"))
+	assert.Contains(t, w.Header().Get("Vary"), "Accept-Encoding")
+	assert.Equal(t, `"abc123"`, w.Header().Get("ETag"))
+}
+
+func TestGzipMiddlewareHonorsQZero(t *testing.T) {
+	router := gzipTestRouter()
+
+	for _, enc := range []string{"gzip;q=0", "gzip;q=0.0", "gzip;q=0, identity;q=1", "GZIP;q=0"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+		req.Header.Set("Accept-Encoding", enc)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		assert.Empty(t, w.Header().Get("Content-Encoding"), enc)
+		assert.Equal(t, `"abc123"`, w.Header().Get("ETag"), enc)
+	}
+
+	for _, enc := range []string{"gzip", "gzip;q=1", "gzip;q=0.5", "br, gzip"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+		req.Header.Set("Accept-Encoding", enc)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"), enc)
+	}
+}
+
+func TestGzipMiddlewareConditionalGetWithGzipETag(t *testing.T) {
+	router := gzipTestRouter()
+
+	// A client revalidating with the stored gzip ETag gets a 304 echoing
+	// that same gzip ETag, with Vary set.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", `"abc123-gzip"`)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `"abc123-gzip"`, w.Header().Get("ETag"))
+	assert.Contains(t, w.Header().Get("Vary"), "Accept-Encoding")
+
+	// The identity ETag revalidates as-is without Accept-Encoding.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("If-None-Match", `"abc123"`)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `"abc123"`, w.Header().Get("ETag"))
 }

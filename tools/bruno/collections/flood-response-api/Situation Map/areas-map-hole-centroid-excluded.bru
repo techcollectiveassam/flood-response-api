@@ -1,0 +1,26 @@
+meta {
+  name: Affected areas map - polygon centroid in a hole does not match
+  type: http
+  seq: 27
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=92.09,26.09,92.11,26.11&zoom=12
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("centroid-only viewport hits are excluded for drawn polygons", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').that.is.empty;
+    expect(body.meta.returned).to.equal(0);
+    expect(body.meta.matching).to.equal(0);
+  });
+}

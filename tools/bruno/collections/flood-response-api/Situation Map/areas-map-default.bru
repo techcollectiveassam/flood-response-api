@@ -30,9 +30,10 @@ tests {
     expect(body.meta).to.have.property('generated_at');
   });
 
-  test("never exposes reporter data or free-text descriptions", function() {
+  test("never exposes reporter data, location labels, or free-text descriptions", function() {
     res.getBody().data.forEach(function(area) {
       expect(area).to.not.have.property('description');
+      expect(area).to.not.have.property('location');
       expect(area).to.not.have.property('reporter');
       expect(area).to.have.property('ref_id');
       expect(area).to.have.property('disaster_ref_id');

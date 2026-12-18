@@ -31,11 +31,12 @@ type AffectedArea struct {
 
 // AffectedAreaMapItem is one public-map affected area. Geometry is a
 // GeoJSON string (Point or Polygon), already simplified for the zoom level;
-// rows without any geometry never reach the map.
+// rows without any geometry never reach the map. There is deliberately no
+// location label: the stored label cannot distinguish a place name from a
+// text-source free-text description.
 type AffectedAreaMapItem struct {
 	RefID              uuid.UUID
 	DisasterRefID      uuid.UUID
-	Location           string
 	Geometry           string
 	Severity           string
 	VerificationStatus string

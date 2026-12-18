@@ -223,7 +223,7 @@ func (q *Queries) ListAffectedAreas(ctx context.Context, arg ListAffectedAreasPa
 }
 
 const listAffectedAreasMap = `-- name: ListAffectedAreasMap :many
-SELECT a.ref_id, d.ref_id AS disaster_ref_id, a.location,
+SELECT a.ref_id, d.ref_id AS disaster_ref_id,
        CASE
            WHEN a.geom IS NOT NULL
                 AND NOT ST_IsEmpty(ST_SimplifyPreserveTopology(a.geom, $7::double precision))
@@ -241,8 +241,12 @@ FROM affected_areas a
 JOIN disasters d ON d.id = a.disaster_id
 WHERE a.disaster_id = $1
   AND a.verification_status = ANY($2::text[]::affected_area_verification_status[])
+  -- Centroid matching applies only to areas without drawn geometry; a
+  -- polygon whose centroid merely falls in the viewport (e.g. in a hole)
+  -- must not inflate matching_total without intersecting it.
   AND (ST_Intersects(a.geom, ST_MakeEnvelope($3, $4, $5, $6, 4326))
-       OR ST_Intersects(a.centroid, ST_MakeEnvelope($3, $4, $5, $6, 4326)))
+       OR (a.geom IS NULL
+           AND ST_Intersects(a.centroid, ST_MakeEnvelope($3, $4, $5, $6, 4326))))
 ORDER BY CASE a.severity
              WHEN 'critical' THEN 4
              WHEN 'high' THEN 3
@@ -268,7 +272,6 @@ type ListAffectedAreasMapParams struct {
 type ListAffectedAreasMapRow struct {
 	RefID              uuid.UUID   `json:"ref_id"`
 	DisasterRefID      uuid.UUID   `json:"disaster_ref_id"`
-	Location           *string     `json:"location"`
 	Geometry           interface{} `json:"geometry"`
 	Severity           string      `json:"severity"`
 	VerificationStatus string      `json:"verification_status"`
@@ -276,6 +279,10 @@ type ListAffectedAreasMapRow struct {
 	MatchingTotal      int64       `json:"matching_total"`
 }
 
+// The `location` label column is deliberately not selected: for text-source
+// reports locationLabel copies the free-text description in verbatim, and the
+// table does not record the source, so the label cannot be shown publicly
+// without risking that disclosure.
 func (q *Queries) ListAffectedAreasMap(ctx context.Context, arg ListAffectedAreasMapParams) ([]ListAffectedAreasMapRow, error) {
 	rows, err := q.db.Query(ctx, listAffectedAreasMap,
 		arg.DisasterID,
@@ -297,7 +304,6 @@ func (q *Queries) ListAffectedAreasMap(ctx context.Context, arg ListAffectedArea
 		if err := rows.Scan(
 			&i.RefID,
 			&i.DisasterRefID,
-			&i.Location,
 			&i.Geometry,
 			&i.Severity,
 			&i.VerificationStatus,

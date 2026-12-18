@@ -28,7 +28,6 @@ func TestListAffectedAreasMap(t *testing.T) {
 			{
 				RefID:              uuid.MustParse("11111111-1111-1111-1111-111111111111"),
 				DisasterRefID:      uuid.MustParse("3f2a9c1e-7b4d-4e2a-9c1e-5d6f7a8b9c0d"),
-				Location:           "Beltola, Guwahati",
 				Geometry:           `{"type":"Polygon","coordinates":[[[91.7,26.1],[91.8,26.1],[91.8,26.2],[91.7,26.1]]]}`,
 				Severity:           "high",
 				VerificationStatus: StatusReported,
@@ -83,6 +82,8 @@ func TestListAffectedAreasMap(t *testing.T) {
 	for _, item := range env.Data {
 		_, hasDescription := item["description"]
 		assert.False(t, hasDescription, "free-text description must not be exposed publicly")
+		_, hasLocation := item["location"]
+		assert.False(t, hasLocation, "location label (possibly a copied text description) must not be exposed publicly")
 	}
 }
 

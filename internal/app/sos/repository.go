@@ -176,13 +176,13 @@ func (r *PostgresRepository) ListSOS(ctx context.Context, page, limit int) ([]*S
 
 func (r *PostgresRepository) ListSOSMapPoints(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, limit int) ([]*SOSMapPoint, int64, error) {
 	rows, err := r.queries.ListSOSMapPoints(ctx, sqlcgen.ListSOSMapPointsParams{
-		DisasterID:       disasterID,
-		Column2:          statuses,
-		StMakeenvelope:   bbox.MinLng,
-		StMakeenvelope_2: bbox.MinLat,
-		StMakeenvelope_3: bbox.MaxLng,
-		StMakeenvelope_4: bbox.MaxLat,
-		Limit:            int32(limit),
+		DisasterID: disasterID,
+		Column2:    statuses,
+		Column3:    bbox.MinLng,
+		Column4:    bbox.MinLat,
+		Column5:    bbox.MaxLng,
+		Column6:    bbox.MaxLat,
+		Limit:      int32(limit),
 	})
 	if err != nil {
 		return nil, 0, database.TranslateError(err)
@@ -205,14 +205,14 @@ func (r *PostgresRepository) ListSOSMapPoints(ctx context.Context, disasterID in
 
 func (r *PostgresRepository) ListSOSMapClusters(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, cellSize float64, limit int) ([]*SOSMapCluster, int64, error) {
 	rows, err := r.queries.ListSOSMapClusters(ctx, sqlcgen.ListSOSMapClustersParams{
-		DisasterID:       disasterID,
-		Column2:          statuses,
-		StMakeenvelope:   bbox.MinLng,
-		StMakeenvelope_2: bbox.MinLat,
-		StMakeenvelope_3: bbox.MaxLng,
-		StMakeenvelope_4: bbox.MaxLat,
-		Column7:          cellSize,
-		Limit:            int32(limit),
+		DisasterID: disasterID,
+		Column2:    statuses,
+		Column3:    bbox.MinLng,
+		Column4:    bbox.MinLat,
+		Column5:    bbox.MaxLng,
+		Column6:    bbox.MaxLat,
+		Column7:    cellSize,
+		Limit:      int32(limit),
 	})
 	if err != nil {
 		return nil, 0, database.TranslateError(err)

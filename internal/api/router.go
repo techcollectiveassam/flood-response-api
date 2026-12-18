@@ -20,7 +20,7 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 		router.Use(cors.New(cors.Config{
 			AllowOrigins:  allowedOrigins,
 			AllowMethods:  []string{http.MethodGet, http.MethodPost, http.MethodOptions},
-			AllowHeaders:  []string{"Content-Type"},
+			AllowHeaders:  []string{"Content-Type", "If-None-Match"},
 			ExposeHeaders: []string{"ETag"},
 		}))
 	}

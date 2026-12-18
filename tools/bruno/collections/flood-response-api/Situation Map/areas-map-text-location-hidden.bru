@@ -1,0 +1,28 @@
+meta {
+  name: Affected areas map - text location label is never exposed
+  type: http
+  seq: 26
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=91.94,26.17,91.96,26.19&zoom=12
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("text-source descriptions do not leak through the location label", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').with.lengthOf(1);
+    expect(body.data[0].geometry.type).to.equal('Point');
+    expect(body.data[0]).to.not.have.property('location');
+    expect(body.data[0]).to.not.have.property('description');
+    expect(body.meta.matching).to.equal(1);
+  });
+}

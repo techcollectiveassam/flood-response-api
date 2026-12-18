@@ -211,7 +211,6 @@ func (r *PostgresRepository) ListAffectedAreasMap(ctx context.Context, disasterI
 		items[i] = &AffectedAreaMapItem{
 			RefID:              row.RefID,
 			DisasterRefID:      row.DisasterRefID,
-			Location:           database.TextValue(row.Location),
 			Geometry:           geometryJSON(row.Geometry),
 			Severity:           row.Severity,
 			VerificationStatus: row.VerificationStatus,
