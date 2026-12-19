@@ -231,6 +231,159 @@ func (q *Queries) IncrementSOSReportCount(ctx context.Context, id int64) (Increm
 	return i, err
 }
 
+const listSOSMapClusters = `-- name: ListSOSMapClusters :many
+SELECT COUNT(*) AS point_count,
+       ROUND(AVG(ST_X(s.geom))::numeric, 3)::double precision AS longitude,
+       ROUND(AVG(ST_Y(s.geom))::numeric, 3)::double precision AS latitude,
+       CAST(SUM(COUNT(*)) OVER () AS bigint) AS matching_total
+FROM (
+    -- Cluster membership uses the same masked points as the point query, so
+    -- viewport probing cannot recover precise locations at low zoom either.
+    SELECT ST_SetSRID(ST_MakePoint(ROUND(ST_X(geom)::numeric, 3), ROUND(ST_Y(geom)::numeric, 3)), 4326) AS geom,
+           $7::double precision AS cell
+    FROM sos_requests
+    WHERE disaster_id = $1
+      AND status = ANY($2::text[]::sos_status[])
+      AND geom IS NOT NULL
+      AND ST_Intersects(geom, ST_MakeEnvelope($3 - 0.001, $4 - 0.001, $5 + 0.001, $6 + 0.001, 4326))
+      AND ST_Intersects(
+            ST_SetSRID(ST_MakePoint(ROUND(ST_X(geom)::numeric, 3), ROUND(ST_Y(geom)::numeric, 3)), 4326),
+            ST_MakeEnvelope($3, $4, $5, $6, 4326))
+) s
+GROUP BY ST_SnapToGrid(s.geom, s.cell, s.cell)
+ORDER BY point_count DESC
+LIMIT $8
+`
+
+type ListSOSMapClustersParams struct {
+	DisasterID int32       `json:"disaster_id"`
+	Column2    []string    `json:"column_2"`
+	Column3    interface{} `json:"column_3"`
+	Column4    interface{} `json:"column_4"`
+	Column5    interface{} `json:"column_5"`
+	Column6    interface{} `json:"column_6"`
+	Column7    float64     `json:"column_7"`
+	Limit      int32       `json:"limit"`
+}
+
+type ListSOSMapClustersRow struct {
+	PointCount    int64   `json:"point_count"`
+	Longitude     float64 `json:"longitude"`
+	Latitude      float64 `json:"latitude"`
+	MatchingTotal int64   `json:"matching_total"`
+}
+
+func (q *Queries) ListSOSMapClusters(ctx context.Context, arg ListSOSMapClustersParams) ([]ListSOSMapClustersRow, error) {
+	rows, err := q.db.Query(ctx, listSOSMapClusters,
+		arg.DisasterID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Column7,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSOSMapClustersRow{}
+	for rows.Next() {
+		var i ListSOSMapClustersRow
+		if err := rows.Scan(
+			&i.PointCount,
+			&i.Longitude,
+			&i.Latitude,
+			&i.MatchingTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSOSMapPoints = `-- name: ListSOSMapPoints :many
+SELECT ROUND(ST_X(geom)::numeric, 3)::double precision AS longitude,
+       ROUND(ST_Y(geom)::numeric, 3)::double precision AS latitude,
+       status::text AS status,
+       report_count,
+       created_at,
+       COUNT(*) OVER () AS matching_total
+FROM sos_requests
+WHERE disaster_id = $1
+  AND status = ANY($2::text[]::sos_status[])
+  AND geom IS NOT NULL
+  -- Viewport membership is decided on the masked (~100 m) point, never the
+  -- precise geom, so bbox probing cannot reveal more than the 3-decimal
+  -- output. The expanded-envelope conjunct only keeps the GiST index useful;
+  -- the masked predicate is authoritative for inclusion.
+  AND ST_Intersects(geom, ST_MakeEnvelope($3 - 0.001, $4 - 0.001, $5 + 0.001, $6 + 0.001, 4326))
+  AND ST_Intersects(
+        ST_SetSRID(ST_MakePoint(ROUND(ST_X(geom)::numeric, 3), ROUND(ST_Y(geom)::numeric, 3)), 4326),
+        ST_MakeEnvelope($3, $4, $5, $6, 4326))
+ORDER BY created_at DESC, id DESC
+LIMIT $7
+`
+
+type ListSOSMapPointsParams struct {
+	DisasterID int32       `json:"disaster_id"`
+	Column2    []string    `json:"column_2"`
+	Column3    interface{} `json:"column_3"`
+	Column4    interface{} `json:"column_4"`
+	Column5    interface{} `json:"column_5"`
+	Column6    interface{} `json:"column_6"`
+	Limit      int32       `json:"limit"`
+}
+
+type ListSOSMapPointsRow struct {
+	Longitude     float64   `json:"longitude"`
+	Latitude      float64   `json:"latitude"`
+	Status        string    `json:"status"`
+	ReportCount   int32     `json:"report_count"`
+	CreatedAt     time.Time `json:"created_at"`
+	MatchingTotal int64     `json:"matching_total"`
+}
+
+func (q *Queries) ListSOSMapPoints(ctx context.Context, arg ListSOSMapPointsParams) ([]ListSOSMapPointsRow, error) {
+	rows, err := q.db.Query(ctx, listSOSMapPoints,
+		arg.DisasterID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSOSMapPointsRow{}
+	for rows.Next() {
+		var i ListSOSMapPointsRow
+		if err := rows.Scan(
+			&i.Longitude,
+			&i.Latitude,
+			&i.Status,
+			&i.ReportCount,
+			&i.CreatedAt,
+			&i.MatchingTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSOSRequests = `-- name: ListSOSRequests :many
 SELECT id,
        tracking_id,

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 )
 
 type mockRepository struct {
@@ -22,6 +23,10 @@ type mockRepository struct {
 
 	listAreas   []*AffectedArea
 	listTotal   int64
+	mapAreas    []*AffectedAreaMapItem
+	mapMatching int64
+	mapErr      error
+	mapStatuses []string
 	getAffected *AffectedArea
 
 	severityUpdates []string
@@ -96,6 +101,14 @@ func (m *mockRepository) ListAffectedAreas(ctx context.Context, page, limit int)
 		return nil, 0, m.listErr
 	}
 	return m.listAreas, m.listTotal, nil
+}
+
+func (m *mockRepository) ListAffectedAreasMap(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, tolerance float64, limit int) ([]*AffectedAreaMapItem, int64, error) {
+	m.mapStatuses = statuses
+	if m.mapErr != nil {
+		return nil, 0, m.mapErr
+	}
+	return m.mapAreas, m.mapMatching, nil
 }
 
 func (m *mockRepository) GetAffectedAreaByRefID(ctx context.Context, refID uuid.UUID) (*AffectedArea, error) {

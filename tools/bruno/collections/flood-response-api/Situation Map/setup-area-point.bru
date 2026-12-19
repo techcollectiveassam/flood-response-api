@@ -1,0 +1,30 @@
+meta {
+  name: Setup affected area - point fallback
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/affected-areas
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{mapDisasterRefId}}",
+    "location": {
+      "source": "gps",
+      "name": "Map drill point area",
+      "latitude": 26.15,
+      "longitude": 91.75
+    },
+    "severity": "low"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}

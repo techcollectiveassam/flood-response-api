@@ -396,6 +396,120 @@ paths:
           $ref: "#/components/responses/ReliefRequestNotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/map/sos:
+    get:
+      tags: [sos]
+      operationId: listSOSMap
+      summary: List SOS requests for the public situation map
+      description: |
+        Public, unauthenticated viewport query returning every matching SOS
+        request whose ~100 m-masked location falls inside `bbox` (no
+        pagination; results are capped and `meta.truncated` reports capping).
+        Below zoom 12 the
+        server returns grid clusters (`type: cluster`, with `count`); at
+        zoom 12 and above it returns individual points (`type: point`) with
+        coordinates masked to ~100 m. Viewport membership and cluster
+        grouping use the masked coordinates, so `bbox` probing cannot reveal
+        finer precision. Reporter mobile, message, tracking id,
+        and precise coordinates are never exposed. Responses carry a weak
+        `ETag` (it excludes `meta.generated_at`) and `Cache-Control: public, max-age=60, s-maxage=60`;
+        revalidation with `If-None-Match` returns `304`.
+      parameters:
+        - $ref: "#/components/parameters/MapDisasterRefID"
+        - $ref: "#/components/parameters/MapBBox"
+        - $ref: "#/components/parameters/MapZoom"
+        - $ref: "#/components/parameters/MapSOSStatus"
+      responses:
+        "200":
+          description: SOS map features retrieved
+          headers:
+            ETag:
+              description: Weak ETag over the response data (excludes meta.generated_at); send back as If-None-Match to revalidate
+              schema:
+                type: string
+            Cache-Control:
+              description: public, max-age=60, s-maxage=60
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapSOSData"
+              example:
+                data:
+                  - type: point
+                    latitude: 26.144
+                    longitude: 91.737
+                    status: reported
+                    report_count: 3
+                    created_at: "2026-09-14T12:00:00Z"
+                meta:
+                  returned: 1
+                  matching: 1
+                  truncated: false
+                  generated_at: "2026-09-14T12:05:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/DisasterNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/map/affected-areas:
+    get:
+      tags: [affected-areas]
+      operationId: listAffectedAreasMap
+      summary: List affected areas for the public situation map
+      description: |
+        Public, unauthenticated viewport query returning every matching
+        affected area intersecting `bbox` (no pagination; results are capped
+        and `meta.truncated` reports capping). Polygons are simplified for
+        the zoom level; areas without drawn geometry fall back to a Point at
+        their centroid, and areas with neither are excluded. Reporter data,
+        location labels, and free-text descriptions are never exposed. Responses carry a
+        weak `ETag` (it excludes `meta.generated_at`) and `Cache-Control: public, max-age=300, s-maxage=300`;
+        revalidation with `If-None-Match` returns `304`.
+      parameters:
+        - $ref: "#/components/parameters/MapDisasterRefID"
+        - $ref: "#/components/parameters/MapBBox"
+        - $ref: "#/components/parameters/MapZoom"
+        - $ref: "#/components/parameters/MapAffectedAreaStatus"
+      responses:
+        "200":
+          description: Affected area map features retrieved
+          headers:
+            ETag:
+              description: Weak ETag over the response data (excludes meta.generated_at); send back as If-None-Match to revalidate
+              schema:
+                type: string
+            Cache-Control:
+              description: public, max-age=300, s-maxage=300
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapAffectedAreasData"
+              example:
+                data:
+                  - ref_id: 11111111-1111-1111-1111-111111111111
+                    disaster_ref_id: 3f2a9c1e-7b4d-4e2a-9c1e-5d6f7a8b9c0d
+                    geometry:
+                      type: Polygon
+                      coordinates: [[[91.7, 26.1], [91.8, 26.1], [91.8, 26.2], [91.7, 26.1]]]
+                    severity: high
+                    verification_status: reported
+                    report_count: 7
+                meta:
+                  returned: 1
+                  matching: 1
+                  truncated: false
+                  generated_at: "2026-09-14T12:05:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/DisasterNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
 components:
   parameters:
     SOSTrackingId:
@@ -453,6 +567,49 @@ components:
         minimum: 1
         default: 20
         example: 20
+    MapDisasterRefID:
+      name: disaster_ref_id
+      in: query
+      required: true
+      description: Public reference id of the disaster to scope the map query to
+      schema:
+        type: string
+        format: uuid
+        example: 3f2a9c1e-7b4d-4e2a-9c1e-5d6f7a8b9c0d
+    MapBBox:
+      name: bbox
+      in: query
+      required: true
+      description: Viewport bounds as minLng,minLat,maxLng,maxLat (GeoJSON order, longitude first)
+      schema:
+        type: string
+        example: "91.5,25.9,92.1,26.3"
+    MapZoom:
+      name: zoom
+      in: query
+      required: true
+      description: Map zoom level, integer 0-22. Controls SOS clustering (below 12) and polygon simplification
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 22
+        example: 12
+    MapSOSStatus:
+      name: status
+      in: query
+      required: false
+      description: Comma-separated SOS statuses to include (reported, active, resolved). Defaults to reported,active
+      schema:
+        type: string
+        example: "reported,active"
+    MapAffectedAreaStatus:
+      name: status
+      in: query
+      required: false
+      description: Comma-separated verification statuses to include (reported, investigating, verified, disputed, resolved). Defaults to all except resolved
+      schema:
+        type: string
+        example: "reported,investigating,verified"
   responses:
     BadRequest:
       description: Invalid request
@@ -904,6 +1061,106 @@ components:
             $ref: "#/components/schemas/SOS"
         pagination:
           $ref: "#/components/schemas/Pagination"
+    MapMeta:
+      type: object
+      required: [returned, matching, truncated, generated_at]
+      properties:
+        returned:
+          type: integer
+          description: Number of features in this response
+        matching:
+          type: integer
+          format: int64
+          description: Total features matching the filters before capping (for SOS clusters, the number of individual SOS requests behind the returned clusters)
+        truncated:
+          type: boolean
+          description: True when results were capped and more matching features exist; zoom in to see the rest
+        generated_at:
+          type: string
+          format: date-time
+          description: When this response was generated (UTC)
+    SOSMapPoint:
+      type: object
+      required: [type, latitude, longitude, status, report_count, created_at]
+      properties:
+        type:
+          type: string
+          enum: [point]
+        latitude:
+          type: number
+          description: Masked latitude (rounded to ~100 m)
+        longitude:
+          type: number
+          description: Masked longitude (rounded to ~100 m)
+        status:
+          type: string
+          enum: [reported, active, resolved]
+        report_count:
+          type: integer
+          format: int32
+        created_at:
+          type: string
+          format: date-time
+    SOSMapCluster:
+      type: object
+      required: [type, count, latitude, longitude]
+      properties:
+        type:
+          type: string
+          enum: [cluster]
+        count:
+          type: integer
+          format: int64
+          description: Number of SOS requests in this cluster
+        latitude:
+          type: number
+          description: Cluster centre latitude
+        longitude:
+          type: number
+          description: Cluster centre longitude
+    MapSOSData:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            oneOf:
+              - $ref: "#/components/schemas/SOSMapPoint"
+              - $ref: "#/components/schemas/SOSMapCluster"
+        meta:
+          $ref: "#/components/schemas/MapMeta"
+    AffectedAreaMapItem:
+      type: object
+      required: [ref_id, disaster_ref_id, geometry, severity, verification_status, report_count]
+      properties:
+        ref_id:
+          type: string
+          format: uuid
+        disaster_ref_id:
+          type: string
+          format: uuid
+        geometry:
+          type: object
+          additionalProperties: true
+          description: GeoJSON geometry (Polygon, or Point at the area centroid when no polygon was drawn), simplified for the zoom level
+        severity:
+          $ref: "#/components/schemas/Severity"
+        verification_status:
+          $ref: "#/components/schemas/VerificationStatus"
+        report_count:
+          type: integer
+          format: int64
+    MapAffectedAreasData:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AffectedAreaMapItem"
+        meta:
+          $ref: "#/components/schemas/MapMeta"
     ReliefRequestLocation:
       type: object
       required: [latitude, longitude]

@@ -102,6 +102,32 @@ func toAffectedAreaResponse(area *AffectedArea) AffectedAreaResponse {
 	}
 }
 
+// AffectedAreaMapResponse is the public-map representation of one affected
+// area: GeoJSON geometry (Point or Polygon) plus display fields only — no
+// reporter data, no location label, and no free-text description.
+type AffectedAreaMapResponse struct {
+	RefID              string          `json:"ref_id"`
+	DisasterRefID      string          `json:"disaster_ref_id"`
+	Geometry           json.RawMessage `json:"geometry,omitempty"`
+	Severity           string          `json:"severity"`
+	VerificationStatus string          `json:"verification_status"`
+	ReportCount        int64           `json:"report_count"`
+}
+
+func toAffectedAreaMapResponse(item *AffectedAreaMapItem) AffectedAreaMapResponse {
+	resp := AffectedAreaMapResponse{
+		RefID:              item.RefID.String(),
+		DisasterRefID:      item.DisasterRefID.String(),
+		Severity:           item.Severity,
+		VerificationStatus: item.VerificationStatus,
+		ReportCount:        item.ReportCount,
+	}
+	if item.Geometry != "" {
+		resp.Geometry = json.RawMessage(item.Geometry)
+	}
+	return resp
+}
+
 func toAffectedAreaReportResponse(report *AffectedAreaReport) AffectedAreaReportResponse {
 	resp := AffectedAreaReportResponse{
 		RefID:     report.RefID.String(),

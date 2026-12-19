@@ -1,0 +1,24 @@
+meta {
+  name: Affected areas map - missing zoom is rejected
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_query_params
+}
+
+tests {
+  test("zoom is required", function() {
+    expect(res.getBody().error.message).to.include('zoom');
+  });
+}
