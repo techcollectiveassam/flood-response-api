@@ -87,6 +87,21 @@ func TestCORSPreservesAcceptEncodingInVary(t *testing.T) {
 	assert.Contains(t, vary, "Accept-Encoding")
 }
 
+func TestCORSVaryOriginOnDirectMapRequest(t *testing.T) {
+	router := newTestRouter(t, "https://app.example.org")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+	vary := strings.Join(w.Header().Values("Vary"), ", ")
+	assert.Contains(t, vary, "Origin")
+	assert.Contains(t, vary, "Accept-Encoding")
+}
+
 func TestCORSBlocksUnlistedOrigin(t *testing.T) {
 	router := newTestRouter(t, "https://app.example.org")
 

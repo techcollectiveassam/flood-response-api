@@ -1,8 +1,11 @@
 package response
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -36,4 +39,27 @@ func TestETagStableAndSensitive(t *testing.T) {
 	assert.NotEqual(t, etag, ETag(data, int64(5), true), "flag changes ETag")
 	assert.NotEqual(t, etag, ETag([]byte(`[]`), int64(5), false), "data changes ETag")
 	assert.NotEqual(t, ETag("ab", "c"), ETag("a", "bc"), "part boundaries are unambiguous")
+}
+
+func TestIfNoneMatchWeakComparison(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		header string
+		etag   string
+		want   bool
+	}{
+		{`"abc"`, `W/"abc"`, true},
+		{`W/"abc"`, `"abc"`, true},
+		{`W/"abc"`, `W/"abc"`, true},
+		{`"xyz", W/"abc"`, `W/"abc"`, true},
+		{`"xyz"`, `W/"abc"`, false},
+		{`*`, `W/"abc"`, true},
+	}
+	for _, tc := range cases {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		c.Request.Header.Set("If-None-Match", tc.header)
+		assert.Equal(t, tc.want, IfNoneMatch(c, tc.etag), "header %q etag %q", tc.header, tc.etag)
+	}
 }

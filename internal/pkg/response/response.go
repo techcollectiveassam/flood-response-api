@@ -74,15 +74,17 @@ func ETag(parts ...any) string {
 	return `"` + hex.EncodeToString(h.Sum(nil)) + `"`
 }
 
-// IfNoneMatch reports whether the request's If-None-Match header matches etag.
+// IfNoneMatch reports whether the request's If-None-Match header matches
+// etag using weak comparison (RFC 9110 §13.1.2).
 func IfNoneMatch(c *gin.Context, etag string) bool {
 	header := c.GetHeader("If-None-Match")
 	if header == "" {
 		return false
 	}
+	tag := strings.TrimPrefix(etag, "W/")
 	for _, part := range strings.Split(header, ",") {
 		v := strings.TrimSpace(part)
-		if v == "*" || v == etag || v == "W/"+etag {
+		if v == "*" || strings.TrimPrefix(v, "W/") == tag {
 			return true
 		}
 	}

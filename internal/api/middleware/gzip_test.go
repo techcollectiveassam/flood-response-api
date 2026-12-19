@@ -124,14 +124,67 @@ func TestGzipMiddlewareEchoesMatchingValidatorOn304(t *testing.T) {
 	require.Equal(t, http.StatusNotModified, w.Code)
 	assert.Equal(t, `W/"abc123"`, w.Header().Get("ETag"))
 
-	// The gzip validator itself still revalidates and is echoed.
+	// The gzip validator itself still revalidates; the weak response validator
+	// stays shared across encodings rather than gaining a "-gzip" suffix.
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	req.Header.Set("If-None-Match", `W/"abc123-gzip"`)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotModified, w.Code)
-	assert.Equal(t, `W/"abc123-gzip"`, w.Header().Get("ETag"))
+	assert.Equal(t, `W/"abc123"`, w.Header().Get("ETag"))
+
+	// Pre-change strong validators still revalidate under weak comparison.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", `"abc123"`)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `W/"abc123"`, w.Header().Get("ETag"))
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", `"abc123-gzip"`)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `W/"abc123"`, w.Header().Get("ETag"))
+}
+
+func TestGzipMiddlewareSharesWeakETagAcrossEncodings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	etag := `W/"abc123"`
+	router := gin.New()
+	router.Use(GzipMiddleware())
+	router.GET("/api/v1/map/compressible", func(c *gin.Context) {
+		c.Header("ETag", etag)
+		if response.IfNoneMatch(c, etag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.String(http.StatusOK, strings.Repeat("x", 2048))
+	})
+
+	// Unconditional gzip response uses the shared weak validator.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/compressible", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
+	assert.Equal(t, etag, w.Header().Get("ETag"))
+	assert.Contains(t, w.Header().Get("Vary"), "Accept-Encoding")
+
+	// Conditional request with that identity validator and gzip accepted
+	// revalidates against the same weak validator.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/compressible", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", etag)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, etag, w.Header().Get("ETag"))
 }
 
 func TestGzipMiddlewarePreservesNotFoundForUnmatchedMapRoutes(t *testing.T) {

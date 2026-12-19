@@ -23,6 +23,7 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 			AllowHeaders:  []string{"Content-Type", "If-None-Match"},
 			ExposeHeaders: []string{"ETag"},
 		}))
+		router.Use(middleware.VaryOriginMiddleware())
 	}
 	// CORS must run before gzip: CORS replaces the Vary header when it sets
 	// Vary: Origin, and gzip then appends Accept-Encoding to it.
