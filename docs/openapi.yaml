@@ -411,8 +411,8 @@ paths:
         coordinates masked to ~100 m. Viewport membership and cluster
         grouping use the masked coordinates, so `bbox` probing cannot reveal
         finer precision. Reporter mobile, message, tracking id,
-        and precise coordinates are never exposed. Responses carry a strong
-        `ETag` and `Cache-Control: public, max-age=60, s-maxage=60`;
+        and precise coordinates are never exposed. Responses carry a weak
+        `ETag` (it excludes `meta.generated_at`) and `Cache-Control: public, max-age=60, s-maxage=60`;
         revalidation with `If-None-Match` returns `304`.
       parameters:
         - $ref: "#/components/parameters/MapDisasterRefID"
@@ -424,7 +424,7 @@ paths:
           description: SOS map features retrieved
           headers:
             ETag:
-              description: Strong ETag over the response data; send back as If-None-Match to revalidate
+              description: Weak ETag over the response data (excludes meta.generated_at); send back as If-None-Match to revalidate
               schema:
                 type: string
             Cache-Control:
@@ -466,7 +466,7 @@ paths:
         the zoom level; areas without drawn geometry fall back to a Point at
         their centroid, and areas with neither are excluded. Reporter data,
         location labels, and free-text descriptions are never exposed. Responses carry a
-        strong `ETag` and `Cache-Control: public, max-age=300, s-maxage=300`;
+        weak `ETag` (it excludes `meta.generated_at`) and `Cache-Control: public, max-age=300, s-maxage=300`;
         revalidation with `If-None-Match` returns `304`.
       parameters:
         - $ref: "#/components/parameters/MapDisasterRefID"
@@ -478,7 +478,7 @@ paths:
           description: Affected area map features retrieved
           headers:
             ETag:
-              description: Strong ETag over the response data; send back as If-None-Match to revalidate
+              description: Weak ETag over the response data (excludes meta.generated_at); send back as If-None-Match to revalidate
               schema:
                 type: string
             Cache-Control:

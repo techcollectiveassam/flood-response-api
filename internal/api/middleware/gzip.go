@@ -43,7 +43,10 @@ func (w *bufferingResponseWriter) WriteHeaderNow() {}
 // gzip form the client stored.
 func GzipMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !strings.HasPrefix(c.Request.URL.Path, "/api/v1/map/") {
+		// Gin has already set a pending error status (e.g. 404) for unmatched
+		// routes and writes its default body after the handler chain; leave the
+		// response untouched so buffering cannot replace that status with 200.
+		if !strings.HasPrefix(c.Request.URL.Path, "/api/v1/map/") || c.FullPath() == "" {
 			c.Next()
 			return
 		}
@@ -54,9 +57,9 @@ func GzipMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		sawGzipETag := strings.Contains(c.GetHeader("If-None-Match"), `-gzip"`)
-		if sawGzipETag {
-			c.Request.Header.Set("If-None-Match", strings.ReplaceAll(c.GetHeader("If-None-Match"), `-gzip"`, `"`))
+		ifNoneMatch := c.GetHeader("If-None-Match")
+		if strings.Contains(ifNoneMatch, `-gzip"`) {
+			c.Request.Header.Set("If-None-Match", strings.ReplaceAll(ifNoneMatch, `-gzip"`, `"`))
 		}
 
 		writer := &bufferingResponseWriter{ResponseWriter: c.Writer, status: http.StatusOK}
@@ -65,7 +68,7 @@ func GzipMiddleware() gin.HandlerFunc {
 
 		body := writer.body.Bytes()
 		if writer.status == http.StatusNotModified || len(body) < gzipMinBytes {
-			if writer.status == http.StatusNotModified && sawGzipETag {
+			if writer.status == http.StatusNotModified && ifNoneMatchMatchesGzipETag(ifNoneMatch, writer.ResponseWriter.Header().Get("ETag")) {
 				suffixETagForGzip(writer.ResponseWriter.Header())
 			}
 			writer.ResponseWriter.Header().Del("Content-Length")
@@ -101,6 +104,24 @@ func addVaryAcceptEncoding(h http.Header) {
 		}
 	}
 	h.Add("Vary", "Accept-Encoding")
+}
+
+// ifNoneMatchMatchesGzipETag reports whether the original If-None-Match list
+// contains a -gzip validator that, after normalization, matches the response
+// ETag. On a 304 the response ETag is the validator the handler matched, so
+// only that validator's gzip form may be echoed.
+func ifNoneMatchMatchesGzipETag(ifNoneMatch, etag string) bool {
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		v := strings.TrimSpace(part)
+		if !strings.Contains(v, `-gzip"`) {
+			continue
+		}
+		v = strings.ReplaceAll(v, `-gzip"`, `"`)
+		if v == etag || v == "W/"+etag {
+			return true
+		}
+	}
+	return false
 }
 
 // suffixETagForGzip rewrites a strong ETag `"abc"` to `"abc-gzip"` (and the

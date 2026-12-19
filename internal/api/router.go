@@ -15,7 +15,7 @@ import (
 
 func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []string) *gin.Engine {
 	router := gin.New()
-	router.Use(middleware.LoggingMiddleware(logger), middleware.GzipMiddleware(), gin.Recovery())
+	router.Use(middleware.LoggingMiddleware(logger))
 	if len(allowedOrigins) > 0 {
 		router.Use(cors.New(cors.Config{
 			AllowOrigins:  allowedOrigins,
@@ -24,6 +24,9 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 			ExposeHeaders: []string{"ETag"},
 		}))
 	}
+	// CORS must run before gzip: CORS replaces the Vary header when it sets
+	// Vary: Origin, and gzip then appends Accept-Encoding to it.
+	router.Use(middleware.GzipMiddleware(), gin.Recovery())
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
 		validation.RegisterJSONTagNames(v)
 	}

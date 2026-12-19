@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/response"
 )
 
 func gzipTestRouter() *gin.Engine {
@@ -97,6 +98,52 @@ func TestGzipMiddlewareHonorsQZero(t *testing.T) {
 		router.ServeHTTP(w, req)
 		assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"), enc)
 	}
+}
+
+func TestGzipMiddlewareEchoesMatchingValidatorOn304(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(GzipMiddleware())
+	router.GET("/api/v1/map/conditional", func(c *gin.Context) {
+		etag := `W/"abc123"`
+		c.Header("ETag", etag)
+		if response.IfNoneMatch(c, etag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.String(http.StatusOK, "tiny")
+	})
+
+	// A stale gzip validator elsewhere in the list must not turn the matched
+	// identity validator into its gzip form.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", `W/"stale-gzip", W/"abc123"`)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `W/"abc123"`, w.Header().Get("ETag"))
+
+	// The gzip validator itself still revalidates and is echoed.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/map/conditional", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-None-Match", `W/"abc123-gzip"`)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusNotModified, w.Code)
+	assert.Equal(t, `W/"abc123-gzip"`, w.Header().Get("ETag"))
+}
+
+func TestGzipMiddlewarePreservesNotFoundForUnmatchedMapRoutes(t *testing.T) {
+	router := gzipTestRouter()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/missing", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.Equal(t, "404 page not found", w.Body.String())
 }
 
 func TestGzipMiddlewareConditionalGetWithGzipETag(t *testing.T) {

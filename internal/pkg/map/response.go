@@ -22,11 +22,12 @@ type Meta struct {
 }
 
 // Write writes a {data, meta} map response. dataJSON is the pre-marshaled
-// data array. The ETag covers the data plus the match counters (generated_at
-// is excluded so revalidation works). Matching the request's If-None-Match
-// short-circuits to a 304 with no body.
+// data array. The ETag is weak because it covers only the data plus the match
+// counters: generated_at changes between responses without changing the
+// equivalence class, so the same validator can represent different bytes.
+// Matching the request's If-None-Match short-circuits to a 304 with no body.
 func Write(c *gin.Context, status int, dataJSON []byte, returned int, matching int64, truncated bool, cacheControl string) {
-	etag := response.ETag(dataJSON, matching, truncated)
+	etag := "W/" + response.ETag(dataJSON, matching, truncated)
 	c.Header("ETag", etag)
 	if cacheControl != "" {
 		c.Header("Cache-Control", cacheControl)

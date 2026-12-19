@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -118,6 +119,7 @@ func TestListAffectedAreasMapConditionalGet(t *testing.T) {
 	require.Equal(t, http.StatusOK, w1.Code)
 	etag := w1.Header().Get("ETag")
 	require.NotEmpty(t, etag)
+	assert.True(t, strings.HasPrefix(etag, "W/"), "map ETag must be weak, got %s", etag)
 
 	second := httptest.NewRequest(http.MethodGet, "/map/affected-areas?"+testMapQuery, nil)
 	second.Header.Set("If-None-Match", etag)

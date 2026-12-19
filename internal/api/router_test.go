@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -68,6 +69,22 @@ func TestCORSHeadersOnSimpleRequest(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
+}
+
+func TestCORSPreservesAcceptEncodingInVary(t *testing.T) {
+	router := newTestRouter(t, "https://app.example.org")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+	req.Header.Set("Origin", "https://app.example.org")
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
+	vary := strings.Join(w.Header().Values("Vary"), ", ")
+	assert.Contains(t, vary, "Origin")
+	assert.Contains(t, vary, "Accept-Encoding")
 }
 
 func TestCORSBlocksUnlistedOrigin(t *testing.T) {
