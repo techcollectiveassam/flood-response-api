@@ -209,5 +209,7 @@ Docker Compose provides development environment variables automatically from `.e
 | `POSTGRES_PASSWORD` | PostgreSQL password | `techcollectiveassam` |
 | `POSTGRES_PORT` | Exposed PostgreSQL port | `5432` |
 | `MIGRATIONS_DIR` | Migrations directory | `internal/pkg/database/migrations` |
+| `JWT_SECRET` | Secret signing access tokens; **required, minimum 32 characters** (`openssl rand -hex 32`) | — |
+| `ACCESS_TOKEN_TTL` | Access token lifetime | `15m` |
 
 See `.env-example` for the full development configuration.

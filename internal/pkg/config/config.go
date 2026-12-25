@@ -16,10 +16,16 @@ type Config struct {
 	Pagination  PaginationConfig
 	Sos         SosConfig
 	Cors        CorsConfig
+	Auth        AuthConfig
 }
 
 type CorsConfig struct {
 	AllowedOrigins []string
+}
+
+type AuthConfig struct {
+	JWTSecret      string
+	AccessTokenTTL time.Duration
 }
 
 type SosConfig struct {
@@ -73,6 +79,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	authConfig, err := loadAuthConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		Environment: valueOrDefault("APP_ENV", "development"),
 		Port:        valueOrDefault("PORT", "8080"),
@@ -81,7 +92,23 @@ func Load() (*Config, error) {
 		Pagination:  paginationConfig,
 		Sos:         sosConfig,
 		Cors:        loadCorsConfig(),
+		Auth:        authConfig,
 	}, nil
+}
+
+func loadAuthConfig() (AuthConfig, error) {
+	secret := os.Getenv("JWT_SECRET")
+	if strings.TrimSpace(secret) == "" {
+		return AuthConfig{}, fmt.Errorf("JWT_SECRET is required")
+	}
+	if len(secret) < 32 {
+		return AuthConfig{}, fmt.Errorf("JWT_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
+	}
+	ttl, err := durationValue("ACCESS_TOKEN_TTL", 15*time.Minute)
+	if err != nil {
+		return AuthConfig{}, err
+	}
+	return AuthConfig{JWTSecret: secret, AccessTokenTTL: ttl}, nil
 }
 
 func loadCorsConfig() CorsConfig {

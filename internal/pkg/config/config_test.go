@@ -1,10 +1,17 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// Load requires JWT_SECRET; set a default so unrelated env tests stay focused.
+func TestMain(m *testing.M) {
+	os.Setenv("JWT_SECRET", "test-secret-for-config-tests-0123456789")
+	os.Exit(m.Run())
+}
 
 func TestLoadUsesDatabaseDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
@@ -148,5 +155,76 @@ func TestLoadReadsCorsAllowedOrigins(t *testing.T) {
 		if configuration.Cors.AllowedOrigins[i] != want[i] {
 			t.Errorf("AllowedOrigins[%d] = %q, want %q", i, configuration.Cors.AllowedOrigins[i], want[i])
 		}
+	}
+}
+
+func TestLoadRequiresJWTSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("JWT_SECRET", "")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() error = nil, want an error")
+	}
+	if !strings.Contains(err.Error(), "JWT_SECRET") {
+		t.Errorf("Load() error = %q, want it to mention JWT_SECRET", err)
+	}
+}
+
+func TestLoadUsesAuthDefaults(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("JWT_SECRET", "config-test-jwt-secret-value-0123")
+	t.Setenv("ACCESS_TOKEN_TTL", "")
+
+	configuration, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if configuration.Auth.JWTSecret != "config-test-jwt-secret-value-0123" {
+		t.Errorf("Auth.JWTSecret = %q, want the JWT_SECRET value", configuration.Auth.JWTSecret)
+	}
+	if configuration.Auth.AccessTokenTTL != 15*time.Minute {
+		t.Errorf("Auth.AccessTokenTTL = %s, want 15m", configuration.Auth.AccessTokenTTL)
+	}
+}
+
+func TestLoadReadsAccessTokenTTL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("ACCESS_TOKEN_TTL", "5m")
+
+	configuration, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if configuration.Auth.AccessTokenTTL != 5*time.Minute {
+		t.Errorf("Auth.AccessTokenTTL = %s, want 5m", configuration.Auth.AccessTokenTTL)
+	}
+}
+
+func TestLoadRejectsShortOrWhitespaceJWTSecret(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+
+	for _, secret := range []string{"   ", "short"} {
+		t.Setenv("JWT_SECRET", secret)
+		_, err := Load()
+		if err == nil {
+			t.Fatalf("Load() with JWT_SECRET=%q error = nil, want an error", secret)
+		}
+		if !strings.Contains(err.Error(), "JWT_SECRET") {
+			t.Errorf("Load() error = %q, want it to mention JWT_SECRET", err)
+		}
+	}
+}
+
+func TestLoadRejectsInvalidAccessTokenTTL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("ACCESS_TOKEN_TTL", "0s")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() error = nil, want an error")
+	}
+	if !strings.Contains(err.Error(), "ACCESS_TOKEN_TTL") {
+		t.Errorf("Load() error = %q, want it to mention ACCESS_TOKEN_TTL", err)
 	}
 }

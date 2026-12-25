@@ -39,16 +39,27 @@ SELECT DISTINCT p.name
 FROM (
     SELECT tm.role_id
     FROM tenant_members tm
+    JOIN users u ON u.id = tm.user_id
+      AND u.is_active = TRUE
+      AND u.deleted_at IS NULL
     WHERE tm.user_id = $1
       AND tm.is_active = TRUE
     UNION
     SELECT om.role_id
     FROM organization_memberships om
+    JOIN users u ON u.id = om.user_id
+      AND u.is_active = TRUE
+      AND u.deleted_at IS NULL
+    JOIN organizations o ON o.id = om.organization_id
+      AND o.status = 'approved'
     WHERE om.user_id = $1
       AND om.status = 'active'
     UNION
     SELECT r.id
     FROM volunteers v
+    JOIN users u ON u.id = v.user_id
+      AND u.is_active = TRUE
+      AND u.deleted_at IS NULL
     JOIN roles r ON r.name = 'volunteer' AND r.scope = 'community'
     WHERE v.user_id = $1
       AND v.is_active = TRUE
@@ -60,6 +71,11 @@ ORDER BY p.name;
 -- name: ListUserOrganizationPermissionNames :many
 SELECT DISTINCT p.name
 FROM organization_memberships m
+JOIN users u ON u.id = m.user_id
+  AND u.is_active = TRUE
+  AND u.deleted_at IS NULL
+JOIN organizations o ON o.id = m.organization_id
+  AND o.status = 'approved'
 JOIN role_permissions rp ON rp.role_id = m.role_id
 JOIN permissions p ON p.id = rp.permission_id
 WHERE m.user_id = $1
