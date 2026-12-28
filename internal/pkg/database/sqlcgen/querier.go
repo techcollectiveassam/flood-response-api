@@ -29,6 +29,7 @@ type Querier interface {
 	CreateVolunteer(ctx context.Context, userID int64) (Volunteer, error)
 	DeactivateUser(ctx context.Context, id int64) (User, error)
 	DeleteTenantMember(ctx context.Context, id int64) error
+	ExistsTenantSuperuser(ctx context.Context) (bool, error)
 	FindSOSDuplicate(ctx context.Context, arg FindSOSDuplicateParams) (FindSOSDuplicateRow, error)
 	GetAffectedAreaByRefID(ctx context.Context, refID uuid.UUID) (GetAffectedAreaByRefIDRow, error)
 	GetAffectedAreaReportByRefID(ctx context.Context, refID uuid.UUID) (GetAffectedAreaReportByRefIDRow, error)

@@ -9,6 +9,15 @@ VALUES (
 )
 RETURNING id, user_id, role_id, is_active, created_at;
 
+-- name: ExistsTenantSuperuser :one
+SELECT EXISTS (
+    SELECT 1
+    FROM tenant_members tm
+    JOIN roles r ON r.id = tm.role_id
+    WHERE r.name = 'tenant_superuser'
+      AND r.scope = 'tenant'
+);
+
 -- name: GetTenantMemberByID :one
 SELECT id, user_id, role_id, is_active, created_at
 FROM tenant_members
