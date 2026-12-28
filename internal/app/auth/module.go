@@ -1,0 +1,19 @@
+package auth
+
+import (
+	"github.com/jackc/pgx/v5/pgxpool"
+	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/config"
+)
+
+type Module struct {
+	handler *Handler
+}
+
+func New(db *pgxpool.Pool, cfg config.AuthConfig) *Module {
+	repository := NewRepository(db)
+	tokens := authpkg.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
+	service := NewService(repository, tokens)
+	handler := NewHandler(service)
+	return &Module{handler: handler}
+}

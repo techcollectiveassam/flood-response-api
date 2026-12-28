@@ -18,6 +18,8 @@ servers:
 tags:
   - name: platform
     description: Platform level endpoints
+  - name: auth
+    description: Authentication and sessions
   - name: disasters
     description: Disaster lifecycle management
   - name: command-centers
@@ -44,6 +46,58 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
               example:
                 status: ok
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in
+      description: |
+        Authenticates with email or mobile plus password and returns a
+        short-lived access token. Unknown accounts, wrong passwords, and
+        deactivated accounts all fail with the same `invalid_credentials`
+        error. Accounts whose email is not verified are rejected with
+        `email_not_verified` (the bootstrap-created tenant superuser is
+        exempt). Refresh tokens arrive with the refresh increment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            examples:
+              byEmail:
+                summary: Log in with email
+                value:
+                  email: admin@example.org
+                  password: "<password>"
+              byMobile:
+                summary: Log in with mobile
+                value:
+                  mobile: "9876543210"
+                  password: "<password>"
+      responses:
+        "200":
+          description: Login succeeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginData"
+        "400":
+          description: |
+            Invalid request. `invalid_request_body` for malformed JSON or
+            failed field validation (e.g. missing, oversized, or malformed
+            fields); `invalid_request` when neither email nor mobile is
+            provided.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "403":
+          $ref: "#/components/responses/EmailNotVerified"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/disasters:
     post:
       tags: [disasters]
@@ -702,6 +756,31 @@ components:
                 error:
                   code: relief_request_category_not_found
                   message: relief request category not found
+    InvalidCredentials:
+      description: |
+        The identifier is unknown, the password is wrong, or the account is
+        deactivated or deleted. The same error is returned for every case so
+        account existence is not revealed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: invalid_credentials
+              message: invalid email/mobile or password
+    EmailNotVerified:
+      description: |
+        The account's email address has not been verified yet. The
+        bootstrap-created tenant superuser is exempt from this check.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: email_not_verified
+              message: email address is not verified
   schemas:
     HealthStatus:
       type: object
@@ -848,6 +927,41 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/CommandCenter"
+    LoginRequest:
+      type: object
+      required: [password]
+      description: |
+        Provide `email` or `mobile` (email takes precedence when both are
+        present), plus the account password.
+      properties:
+        email:
+          type: string
+          format: email
+        mobile:
+          type: string
+        password:
+          type: string
+          format: password
+    LoginToken:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          format: int64
+          description: Access token lifetime in seconds
+      additionalProperties: false
+    LoginData:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/LoginToken"
     LocationPayload:
       type: object
       required: [source]

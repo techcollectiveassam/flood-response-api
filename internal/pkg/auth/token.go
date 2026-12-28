@@ -30,6 +30,10 @@ func NewTokenService(secret string, ttl time.Duration) *TokenService {
 	return &TokenService{secret: []byte(secret), ttl: ttl}
 }
 
+func (s *TokenService) TTL() time.Duration {
+	return s.ttl
+}
+
 func (s *TokenService) Issue(userID int64) (string, error) {
 	now := time.Now()
 	claims := jwt.RegisteredClaims{

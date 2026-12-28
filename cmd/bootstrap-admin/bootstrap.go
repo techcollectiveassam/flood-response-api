@@ -30,15 +30,15 @@ type querier interface {
 	ExistsTenantSuperuser(ctx context.Context) (bool, error)
 	GetRoleByNameAndScope(ctx context.Context, arg sqlcgen.GetRoleByNameAndScopeParams) (sqlcgen.Role, error)
 	CreateUser(ctx context.Context, arg sqlcgen.CreateUserParams) (sqlcgen.User, error)
+	UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (sqlcgen.User, error)
 	CreateTenantMember(ctx context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error)
 	CreateTenant(ctx context.Context, arg sqlcgen.CreateTenantParams) (sqlcgen.Tenant, error)
 }
 
 // bootstrap creates the single tenant superuser. q must be transactional
 // (see main) so a failure cannot leave a user without its membership. The
-// superuser's email is treated as verified by construction: an operator with
-// shell/DB access created the account deliberately (login increment must
-// honor this rather than requiring a verification token for this user).
+// superuser's email is marked verified below: an operator with shell/DB
+// access created the account deliberately.
 func bootstrap(ctx context.Context, q querier, email, mobile, password string, tenant TenantMeta) (sqlcgen.User, error) {
 	email, mobile, err := normalizeBootstrapInput(email, mobile)
 	if err != nil {
@@ -84,6 +84,11 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 	})
 	if err != nil {
 		return sqlcgen.User{}, fmt.Errorf("create user: %w", err)
+	}
+
+	user, err = q.UpdateUserEmailVerifiedAt(ctx, user.ID)
+	if err != nil {
+		return sqlcgen.User{}, fmt.Errorf("mark superuser email verified: %w", err)
 	}
 
 	if _, err := q.CreateTenantMember(ctx, sqlcgen.CreateTenantMemberParams{

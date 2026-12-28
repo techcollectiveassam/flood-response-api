@@ -802,14 +802,15 @@ type TenantMember struct {
 }
 
 type User struct {
-	ID           int64              `json:"id"`
-	Email        string             `json:"email"`
-	Mobile       string             `json:"mobile"`
-	PasswordHash string             `json:"password_hash"`
-	IsActive     bool               `json:"is_active"`
-	DeletedAt    pgtype.Timestamptz `json:"deleted_at"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	ID              int64              `json:"id"`
+	Email           string             `json:"email"`
+	Mobile          string             `json:"mobile"`
+	PasswordHash    string             `json:"password_hash"`
+	IsActive        bool               `json:"is_active"`
+	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
 }
 
 type Volunteer struct {

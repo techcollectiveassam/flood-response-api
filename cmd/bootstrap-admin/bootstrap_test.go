@@ -22,6 +22,7 @@ type fakeQuerier struct {
 	createUserErr error
 	memberErr     error
 	tenantErr     error
+	markErr       error
 
 	userParams    sqlcgen.CreateUserParams
 	memberParams  sqlcgen.CreateTenantMemberParams
@@ -30,6 +31,8 @@ type fakeQuerier struct {
 	memberCalled  bool
 	tenantCreated bool
 	existsCalled  bool
+	markCalled    bool
+	markedUserID  int64
 }
 
 func (f *fakeQuerier) ExistsTenantSuperuser(_ context.Context) (bool, error) {
@@ -51,6 +54,15 @@ func (f *fakeQuerier) CreateUser(_ context.Context, arg sqlcgen.CreateUserParams
 	f.userParams = arg
 	f.userCreated = true
 	return sqlcgen.User{ID: 99, Email: arg.Email, Mobile: arg.Mobile, PasswordHash: arg.PasswordHash}, nil
+}
+
+func (f *fakeQuerier) UpdateUserEmailVerifiedAt(_ context.Context, id int64) (sqlcgen.User, error) {
+	if f.markErr != nil {
+		return sqlcgen.User{}, f.markErr
+	}
+	f.markCalled = true
+	f.markedUserID = id
+	return sqlcgen.User{ID: id, Email: "admin@example.org"}, nil
 }
 
 func (f *fakeQuerier) CreateTenantMember(_ context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error) {
@@ -91,6 +103,8 @@ func TestBootstrapCreatesSuperuser(t *testing.T) {
 	assert.True(t, fake.memberCalled)
 	assert.Equal(t, int64(99), fake.memberParams.UserID)
 	assert.Equal(t, int64(1), fake.memberParams.RoleID)
+	assert.True(t, fake.markCalled)
+	assert.Equal(t, int64(99), fake.markedUserID)
 	assert.True(t, fake.tenantCreated)
 	assert.Equal(t, "Test Tenant", fake.tenantParams.Name)
 	require.NotNil(t, fake.tenantParams.Description)
@@ -185,6 +199,12 @@ func TestBootstrapPropagatesQuerierErrors(t *testing.T) {
 	_, err = bootstrap(context.Background(), fake, email, mobile, password, testTenantMeta)
 	require.ErrorContains(t, err, "create tenant")
 	assert.False(t, fake.userCreated)
+
+	fake, email, mobile, password = ok()
+	fake.markErr = errors.New("update failed")
+	_, err = bootstrap(context.Background(), fake, email, mobile, password, testTenantMeta)
+	require.ErrorContains(t, err, "mark superuser email verified")
+	assert.False(t, fake.memberCalled)
 }
 
 func TestBootstrapMapsUniqueViolationToAlreadyBootstrapped(t *testing.T) {

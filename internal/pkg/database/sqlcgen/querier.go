@@ -89,6 +89,7 @@ type Querier interface {
 	UpdateOrganizationMembershipStatus(ctx context.Context, arg UpdateOrganizationMembershipStatusParams) (OrganizationMembership, error)
 	UpdateTenantMemberRole(ctx context.Context, arg UpdateTenantMemberRoleParams) (TenantMember, error)
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
+	UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (User, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (User, error)
 	UpdateVolunteerVerificationStatus(ctx context.Context, arg UpdateVolunteerVerificationStatusParams) (Volunteer, error)
 	UseEmailVerificationToken(ctx context.Context, arg UseEmailVerificationTokenParams) (EmailVerificationToken, error)
