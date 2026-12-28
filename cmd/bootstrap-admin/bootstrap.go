@@ -14,6 +14,16 @@ import (
 
 const minPasswordLength = 12
 
+// TenantMeta is the single tenant's descriptive/contact details, stored in
+// the tenants table. Contact fields are optional (empty means NULL); they
+// are the tenant's public contacts, distinct from members' personal contacts.
+type TenantMeta struct {
+	Name         string
+	Description  string
+	ContactEmail string
+	ContactNo    string
+}
+
 var errAlreadyBootstrapped = errors.New("tenant superuser already exists; bootstrap already done")
 
 type querier interface {
@@ -21,6 +31,7 @@ type querier interface {
 	GetRoleByNameAndScope(ctx context.Context, arg sqlcgen.GetRoleByNameAndScopeParams) (sqlcgen.Role, error)
 	CreateUser(ctx context.Context, arg sqlcgen.CreateUserParams) (sqlcgen.User, error)
 	CreateTenantMember(ctx context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error)
+	CreateTenant(ctx context.Context, arg sqlcgen.CreateTenantParams) (sqlcgen.Tenant, error)
 }
 
 // bootstrap creates the single tenant superuser. q must be transactional
@@ -28,8 +39,12 @@ type querier interface {
 // superuser's email is treated as verified by construction: an operator with
 // shell/DB access created the account deliberately (login increment must
 // honor this rather than requiring a verification token for this user).
-func bootstrap(ctx context.Context, q querier, email, mobile, password string) (sqlcgen.User, error) {
+func bootstrap(ctx context.Context, q querier, email, mobile, password string, tenant TenantMeta) (sqlcgen.User, error) {
 	email, mobile, err := normalizeBootstrapInput(email, mobile)
+	if err != nil {
+		return sqlcgen.User{}, err
+	}
+	tenantParams, err := normalizeTenantMeta(tenant)
 	if err != nil {
 		return sqlcgen.User{}, err
 	}
@@ -56,6 +71,10 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string) (
 	passwordHash, err := auth.HashPassword(password)
 	if err != nil {
 		return sqlcgen.User{}, fmt.Errorf("hash password: %w", err)
+	}
+
+	if _, err := q.CreateTenant(ctx, tenantParams); err != nil {
+		return sqlcgen.User{}, fmt.Errorf("create tenant: %w", err)
 	}
 
 	user, err := q.CreateUser(ctx, sqlcgen.CreateUserParams{
@@ -101,4 +120,34 @@ func normalizeBootstrapInput(email, mobile string) (string, string, error) {
 	}
 
 	return email, mobile, nil
+}
+
+// Column limits mirror the tenants table (name/contact_email VARCHAR(255),
+// contact_no VARCHAR(32)). Optional fields become NULL when empty.
+func normalizeTenantMeta(meta TenantMeta) (sqlcgen.CreateTenantParams, error) {
+	name := strings.TrimSpace(meta.Name)
+	if len(name) == 0 || len(name) > 255 {
+		return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant name is required and must be at most 255 characters")
+	}
+
+	params := sqlcgen.CreateTenantParams{Name: name}
+	if description := strings.TrimSpace(meta.Description); description != "" {
+		params.Description = &description
+	}
+	if contactEmail := strings.ToLower(strings.TrimSpace(meta.ContactEmail)); contactEmail != "" {
+		if len(contactEmail) > 255 {
+			return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant contact email must be at most 255 characters")
+		}
+		if addr, err := mail.ParseAddress(contactEmail); err != nil || addr.Address != contactEmail {
+			return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant contact email is not a valid email address")
+		}
+		params.ContactEmail = &contactEmail
+	}
+	if contactNo := strings.TrimSpace(meta.ContactNo); contactNo != "" {
+		if len(contactNo) > 32 {
+			return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant contact number must be at most 32 characters")
+		}
+		params.ContactNo = &contactNo
+	}
+	return params, nil
 }

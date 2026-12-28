@@ -783,6 +783,16 @@ type SosRequest struct {
 	TrackingID     uuid.UUID   `json:"tracking_id"`
 }
 
+type Tenant struct {
+	ID           int32     `json:"id"`
+	Name         string    `json:"name"`
+	Description  *string   `json:"description"`
+	ContactEmail *string   `json:"contact_email"`
+	ContactNo    *string   `json:"contact_no"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type TenantMember struct {
 	ID        int64     `json:"id"`
 	UserID    int64     `json:"user_id"`
