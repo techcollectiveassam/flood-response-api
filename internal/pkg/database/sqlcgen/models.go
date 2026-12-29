@@ -232,6 +232,181 @@ func (ns NullDisasterType) Value() (driver.Value, error) {
 	return string(ns.DisasterType), nil
 }
 
+type EmailVerificationPurpose string
+
+const (
+	EmailVerificationPurposeRegistration  EmailVerificationPurpose = "registration"
+	EmailVerificationPurposePasswordReset EmailVerificationPurpose = "password_reset"
+	EmailVerificationPurposeEmailChange   EmailVerificationPurpose = "email_change"
+)
+
+func (e *EmailVerificationPurpose) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = EmailVerificationPurpose(s)
+	case string:
+		*e = EmailVerificationPurpose(s)
+	default:
+		return fmt.Errorf("unsupported scan type for EmailVerificationPurpose: %T", src)
+	}
+	return nil
+}
+
+type NullEmailVerificationPurpose struct {
+	EmailVerificationPurpose EmailVerificationPurpose `json:"email_verification_purpose"`
+	Valid                    bool                     `json:"valid"` // Valid is true if EmailVerificationPurpose is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullEmailVerificationPurpose) Scan(value interface{}) error {
+	if value == nil {
+		ns.EmailVerificationPurpose, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.EmailVerificationPurpose.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullEmailVerificationPurpose) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.EmailVerificationPurpose), nil
+}
+
+type OrganizationMembershipStatus string
+
+const (
+	OrganizationMembershipStatusPending   OrganizationMembershipStatus = "pending"
+	OrganizationMembershipStatusActive    OrganizationMembershipStatus = "active"
+	OrganizationMembershipStatusSuspended OrganizationMembershipStatus = "suspended"
+	OrganizationMembershipStatusRemoved   OrganizationMembershipStatus = "removed"
+)
+
+func (e *OrganizationMembershipStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = OrganizationMembershipStatus(s)
+	case string:
+		*e = OrganizationMembershipStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for OrganizationMembershipStatus: %T", src)
+	}
+	return nil
+}
+
+type NullOrganizationMembershipStatus struct {
+	OrganizationMembershipStatus OrganizationMembershipStatus `json:"organization_membership_status"`
+	Valid                        bool                         `json:"valid"` // Valid is true if OrganizationMembershipStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullOrganizationMembershipStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.OrganizationMembershipStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.OrganizationMembershipStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullOrganizationMembershipStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.OrganizationMembershipStatus), nil
+}
+
+type OrganizationStatus string
+
+const (
+	OrganizationStatusPending   OrganizationStatus = "pending"
+	OrganizationStatusApproved  OrganizationStatus = "approved"
+	OrganizationStatusRejected  OrganizationStatus = "rejected"
+	OrganizationStatusSuspended OrganizationStatus = "suspended"
+)
+
+func (e *OrganizationStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = OrganizationStatus(s)
+	case string:
+		*e = OrganizationStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for OrganizationStatus: %T", src)
+	}
+	return nil
+}
+
+type NullOrganizationStatus struct {
+	OrganizationStatus OrganizationStatus `json:"organization_status"`
+	Valid              bool               `json:"valid"` // Valid is true if OrganizationStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullOrganizationStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.OrganizationStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.OrganizationStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullOrganizationStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.OrganizationStatus), nil
+}
+
+type OrganizationType string
+
+const (
+	OrganizationTypeNgo            OrganizationType = "ngo"
+	OrganizationTypeGovernment     OrganizationType = "government"
+	OrganizationTypeCommunityGroup OrganizationType = "community_group"
+	OrganizationTypeOther          OrganizationType = "other"
+)
+
+func (e *OrganizationType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = OrganizationType(s)
+	case string:
+		*e = OrganizationType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for OrganizationType: %T", src)
+	}
+	return nil
+}
+
+type NullOrganizationType struct {
+	OrganizationType OrganizationType `json:"organization_type"`
+	Valid            bool             `json:"valid"` // Valid is true if OrganizationType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullOrganizationType) Scan(value interface{}) error {
+	if value == nil {
+		ns.OrganizationType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.OrganizationType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullOrganizationType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.OrganizationType), nil
+}
+
 type ReliefRequestStatus string
 
 const (
@@ -321,6 +496,49 @@ func (ns NullReliefRequestUrgency) Value() (driver.Value, error) {
 	return string(ns.ReliefRequestUrgency), nil
 }
 
+type RoleScope string
+
+const (
+	RoleScopeTenant       RoleScope = "tenant"
+	RoleScopeOrganization RoleScope = "organization"
+	RoleScopeCommunity    RoleScope = "community"
+)
+
+func (e *RoleScope) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = RoleScope(s)
+	case string:
+		*e = RoleScope(s)
+	default:
+		return fmt.Errorf("unsupported scan type for RoleScope: %T", src)
+	}
+	return nil
+}
+
+type NullRoleScope struct {
+	RoleScope RoleScope `json:"role_scope"`
+	Valid     bool      `json:"valid"` // Valid is true if RoleScope is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullRoleScope) Scan(value interface{}) error {
+	if value == nil {
+		ns.RoleScope, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.RoleScope.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullRoleScope) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.RoleScope), nil
+}
+
 type SosStatus string
 
 const (
@@ -363,6 +581,49 @@ func (ns NullSosStatus) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.SosStatus), nil
+}
+
+type VolunteerVerificationStatus string
+
+const (
+	VolunteerVerificationStatusPending  VolunteerVerificationStatus = "pending"
+	VolunteerVerificationStatusVerified VolunteerVerificationStatus = "verified"
+	VolunteerVerificationStatusRejected VolunteerVerificationStatus = "rejected"
+)
+
+func (e *VolunteerVerificationStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = VolunteerVerificationStatus(s)
+	case string:
+		*e = VolunteerVerificationStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for VolunteerVerificationStatus: %T", src)
+	}
+	return nil
+}
+
+type NullVolunteerVerificationStatus struct {
+	VolunteerVerificationStatus VolunteerVerificationStatus `json:"volunteer_verification_status"`
+	Valid                       bool                        `json:"valid"` // Valid is true if VolunteerVerificationStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullVolunteerVerificationStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.VolunteerVerificationStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.VolunteerVerificationStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullVolunteerVerificationStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.VolunteerVerificationStatus), nil
 }
 
 type AffectedArea struct {
@@ -421,6 +682,52 @@ type Disaster struct {
 	RefID       uuid.UUID          `json:"ref_id"`
 }
 
+type EmailVerificationToken struct {
+	ID        int64                    `json:"id"`
+	UserID    *int64                   `json:"user_id"`
+	Email     string                   `json:"email"`
+	Purpose   EmailVerificationPurpose `json:"purpose"`
+	TokenHash string                   `json:"token_hash"`
+	ExpiresAt time.Time                `json:"expires_at"`
+	UsedAt    pgtype.Timestamptz       `json:"used_at"`
+	CreatedAt time.Time                `json:"created_at"`
+}
+
+type Organization struct {
+	ID            int64              `json:"id"`
+	Name          string             `json:"name"`
+	Type          OrganizationType   `json:"type"`
+	Status        OrganizationStatus `json:"status"`
+	DefaultRoleID int64              `json:"default_role_id"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type OrganizationMembership struct {
+	ID             int64                        `json:"id"`
+	OrganizationID int64                        `json:"organization_id"`
+	UserID         int64                        `json:"user_id"`
+	RoleID         int64                        `json:"role_id"`
+	Status         OrganizationMembershipStatus `json:"status"`
+	CreatedAt      time.Time                    `json:"created_at"`
+	UpdatedAt      time.Time                    `json:"updated_at"`
+}
+
+type Permission struct {
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+}
+
+type RefreshToken struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"user_id"`
+	TokenHash string             `json:"token_hash"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
 type ReliefRequest struct {
 	ID            int64                `json:"id"`
 	RefID         uuid.UUID            `json:"ref_id"`
@@ -452,6 +759,17 @@ type ReliefRequestCategory struct {
 	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
 }
 
+type Role struct {
+	ID    int64     `json:"id"`
+	Name  string    `json:"name"`
+	Scope RoleScope `json:"scope"`
+}
+
+type RolePermission struct {
+	RoleID       int64 `json:"role_id"`
+	PermissionID int64 `json:"permission_id"`
+}
+
 type SosRequest struct {
 	ID             int64       `json:"id"`
 	Geom           interface{} `json:"geom"`
@@ -463,4 +781,42 @@ type SosRequest struct {
 	UpdatedAt      time.Time   `json:"updated_at"`
 	DisasterID     int32       `json:"disaster_id"`
 	TrackingID     uuid.UUID   `json:"tracking_id"`
+}
+
+type Tenant struct {
+	ID           int32     `json:"id"`
+	Name         string    `json:"name"`
+	Description  *string   `json:"description"`
+	ContactEmail *string   `json:"contact_email"`
+	ContactNo    *string   `json:"contact_no"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type TenantMember struct {
+	ID        int64     `json:"id"`
+	UserID    int64     `json:"user_id"`
+	RoleID    int64     `json:"role_id"`
+	IsActive  bool      `json:"is_active"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type User struct {
+	ID              int64              `json:"id"`
+	Email           string             `json:"email"`
+	Mobile          string             `json:"mobile"`
+	PasswordHash    string             `json:"password_hash"`
+	IsActive        bool               `json:"is_active"`
+	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
+}
+
+type Volunteer struct {
+	ID                 int64                       `json:"id"`
+	UserID             int64                       `json:"user_id"`
+	VerificationStatus VolunteerVerificationStatus `json:"verification_status"`
+	IsActive           bool                        `json:"is_active"`
+	CreatedAt          time.Time                   `json:"created_at"`
 }

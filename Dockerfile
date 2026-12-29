@@ -37,6 +37,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -o /server \
     ./cmd/server
 
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-s -w" \
+    -o /bootstrap-admin \
+    ./cmd/bootstrap-admin
+
 # Runtime stage
 FROM alpine:3.23 AS production
 
@@ -45,6 +50,7 @@ RUN apk --no-cache add ca-certificates
 WORKDIR /app
 
 COPY --from=builder /server /app/server
+COPY --from=builder /bootstrap-admin /app/bootstrap-admin
 
 EXPOSE 8080
 

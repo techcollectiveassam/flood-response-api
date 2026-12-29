@@ -1,0 +1,32 @@
+package auth
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+type LoginRequest struct {
+	Email    string `json:"email" binding:"omitempty,email,max=255"`
+	Mobile   string `json:"mobile" binding:"omitempty,max=20"`
+	Password string `json:"password" binding:"required,max=1024"`
+}
+
+// UnmarshalJSON normalizes identifiers before Gin's binding validation runs,
+// so " Admin@Example.ORG " validates the same way Service.Login handles it.
+// Password is left untouched.
+func (r *LoginRequest) UnmarshalJSON(data []byte) error {
+	type loginRequestAlias LoginRequest
+	aux := &struct{ *loginRequestAlias }{loginRequestAlias: (*loginRequestAlias)(r)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	r.Email = strings.ToLower(strings.TrimSpace(r.Email))
+	r.Mobile = strings.TrimSpace(r.Mobile)
+	return nil
+}
+
+type LoginResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int64  `json:"expires_in"`
+}

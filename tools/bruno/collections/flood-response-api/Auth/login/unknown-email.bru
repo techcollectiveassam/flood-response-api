@@ -1,0 +1,33 @@
+meta {
+  name: Login - unknown email
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/login
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "nobody@example.org",
+    "password": "some-password-123"
+  }
+}
+
+assert {
+  res.status: eq 401
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_credentials
+}
+
+tests {
+  test("unknown email returns the generic credentials error", function() {
+    const err = res.getBody().error;
+    expect(err).to.have.property('code', 'invalid_credentials');
+    expect(err).to.have.property('message', 'invalid email/mobile or password');
+  });
+}
