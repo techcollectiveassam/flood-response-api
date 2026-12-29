@@ -31,10 +31,13 @@ func TestTokenParseRejectsWrongSecret(t *testing.T) {
 }
 
 func TestTokenParseRejectsExpired(t *testing.T) {
-	tokens := NewTokenService(testJWTSecret, time.Nanosecond)
-	token, err := tokens.Issue(42)
+	tokens := NewTokenService(testJWTSecret, time.Minute)
+	claims := jwt.RegisteredClaims{
+		Subject:   "42",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)),
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(testJWTSecret))
 	require.NoError(t, err)
-	time.Sleep(5 * time.Millisecond)
 
 	_, err = tokens.Parse(token)
 	assert.True(t, errors.Is(err, ErrInvalidToken))
@@ -75,7 +78,8 @@ func TestTokenParseRejectsNoneAlgorithm(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrInvalidToken))
 }
 
-func TestNewTokenServiceRejectsShortSecret(t *testing.T) {
+func TestNewTokenServiceRejectsShortSecretOrSubSecondTTL(t *testing.T) {
 	assert.Panics(t, func() { NewTokenService("", time.Minute) })
 	assert.Panics(t, func() { NewTokenService("short", time.Minute) })
+	assert.Panics(t, func() { NewTokenService(testJWTSecret, 500*time.Millisecond) })
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -13,10 +14,16 @@ import (
 )
 
 var (
-	ErrInvalidCredentials = apperror.Unauthorized("invalid_credentials", "invalid email/mobile or password")
-	ErrEmailNotVerified   = apperror.Forbidden("email_not_verified", "email address is not verified")
-	ErrMissingIdentifier  = apperror.BadRequest("invalid_request", "email or mobile is required")
+	ErrInvalidCredentials      = apperror.Unauthorized("invalid_credentials", "invalid email/mobile or password")
+	ErrEmailNotVerified        = apperror.Forbidden("email_not_verified", "email address is not verified")
+	ErrMissingIdentifier       = apperror.BadRequest("invalid_request", "email or mobile is required")
+	ErrTooManyConcurrentLogins = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
 )
+
+// maxConcurrentVerifications bounds simultaneous Argon2id derivations
+// (64 MiB each): 4 concurrent ≈ 256 MiB hashing memory. Excess attempts
+// fail fast instead of queueing.
+const maxConcurrentVerifications = 4
 
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
@@ -28,10 +35,28 @@ var dummyPasswordHash = sync.OnceValue(func() string {
 type Service struct {
 	repository Repository
 	tokens     *authpkg.TokenService
+	verifySem  chan struct{}
 }
 
 func NewService(repository Repository, tokens *authpkg.TokenService) *Service {
-	return &Service{repository: repository, tokens: tokens}
+	return &Service{
+		repository: repository,
+		tokens:     tokens,
+		verifySem:  make(chan struct{}, maxConcurrentVerifications),
+	}
+}
+
+func (s *Service) acquireVerification() bool {
+	select {
+	case s.verifySem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) releaseVerification() {
+	<-s.verifySem
 }
 
 func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, error) {
@@ -55,9 +80,14 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 	}
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
+			if !s.acquireVerification() {
+				logger.Warn("login failed", "reason", "too_many_concurrent_logins")
+				return nil, ErrTooManyConcurrentLogins
+			}
 			// Spend the same Argon2id time as a real verification so
 			// response timing does not reveal account existence.
 			_ = authpkg.VerifyPassword(dummyPasswordHash(), req.Password)
+			s.releaseVerification()
 			logger.Warn("login failed", "reason", "invalid_credentials")
 			return nil, ErrInvalidCredentials
 		}
@@ -67,7 +97,13 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 
 	// Verify the password before any account-state check so every failure
 	// path costs the same and returns the same generic error.
-	if !authpkg.VerifyPassword(user.PasswordHash, req.Password) {
+	if !s.acquireVerification() {
+		logger.Warn("login failed", "reason", "too_many_concurrent_logins")
+		return nil, ErrTooManyConcurrentLogins
+	}
+	passwordOK := authpkg.VerifyPassword(user.PasswordHash, req.Password)
+	s.releaseVerification()
+	if !passwordOK {
 		logger.Warn("login failed", "reason", "invalid_credentials")
 		return nil, ErrInvalidCredentials
 	}

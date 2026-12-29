@@ -27,6 +27,11 @@ func NewTokenService(secret string, ttl time.Duration) *TokenService {
 	if ttl <= 0 {
 		ttl = defaultAccessTokenTTL
 	}
+	// JWT timestamps truncate to whole seconds; sub-second TTLs would
+	// issue already-expired tokens.
+	if ttl < time.Second {
+		panic("auth: access token TTL must be at least 1 second")
+	}
 	return &TokenService{secret: []byte(secret), ttl: ttl}
 }
 

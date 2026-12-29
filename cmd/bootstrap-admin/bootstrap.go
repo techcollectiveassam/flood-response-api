@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
@@ -13,6 +14,10 @@ import (
 )
 
 const minPasswordLength = 12
+
+// maxPasswordLength mirrors the login DTO limit (internal/app/auth):
+// passwords longer than this could never authenticate over HTTP.
+const maxPasswordLength = 1024
 
 // TenantMeta is the single tenant's descriptive/contact details, stored in
 // the tenants table. Contact fields are optional (empty means NULL); they
@@ -48,8 +53,9 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 	if err != nil {
 		return sqlcgen.User{}, err
 	}
-	if len(password) < minPasswordLength || strings.TrimSpace(password) == "" {
-		return sqlcgen.User{}, fmt.Errorf("password must be at least %d characters and not all whitespace", minPasswordLength)
+	passwordRunes := utf8.RuneCountInString(password)
+	if passwordRunes < minPasswordLength || passwordRunes > maxPasswordLength || strings.TrimSpace(password) == "" {
+		return sqlcgen.User{}, fmt.Errorf("password must be between %d and %d characters and not all whitespace", minPasswordLength, maxPasswordLength)
 	}
 
 	exists, err := q.ExistsTenantSuperuser(ctx)
@@ -112,7 +118,7 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 // case-sensitive; every later increment must normalize the same way.
 func normalizeBootstrapInput(email, mobile string) (string, string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if len(email) == 0 || len(email) > 255 {
+	if utf8.RuneCountInString(email) == 0 || utf8.RuneCountInString(email) > 255 {
 		return "", "", fmt.Errorf("email is required and must be at most 255 characters")
 	}
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
@@ -131,7 +137,7 @@ func normalizeBootstrapInput(email, mobile string) (string, string, error) {
 // contact_no VARCHAR(32)). Optional fields become NULL when empty.
 func normalizeTenantMeta(meta TenantMeta) (sqlcgen.CreateTenantParams, error) {
 	name := strings.TrimSpace(meta.Name)
-	if len(name) == 0 || len(name) > 255 {
+	if utf8.RuneCountInString(name) == 0 || utf8.RuneCountInString(name) > 255 {
 		return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant name is required and must be at most 255 characters")
 	}
 
@@ -140,7 +146,7 @@ func normalizeTenantMeta(meta TenantMeta) (sqlcgen.CreateTenantParams, error) {
 		params.Description = &description
 	}
 	if contactEmail := strings.ToLower(strings.TrimSpace(meta.ContactEmail)); contactEmail != "" {
-		if len(contactEmail) > 255 {
+		if utf8.RuneCountInString(contactEmail) > 255 {
 			return sqlcgen.CreateTenantParams{}, fmt.Errorf("tenant contact email must be at most 255 characters")
 		}
 		if addr, err := mail.ParseAddress(contactEmail); err != nil || addr.Address != contactEmail {

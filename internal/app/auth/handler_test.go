@@ -40,6 +40,13 @@ func TestLoginHandlerSuccess(t *testing.T) {
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 }
 
+func TestLoginHandlerNormalizesSpacedEmail(t *testing.T) {
+	router := newTestRouter(repoWith(newTestUser(t, nil)))
+
+	rec := postLogin(router, `{"email":" Admin@Example.ORG ","password":"correct-password"}`)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
 func TestLoginHandlerRejectsInvalidRequests(t *testing.T) {
 	router := newTestRouter(repoWith(newTestUser(t, nil)))
 

@@ -154,11 +154,12 @@ func TestBootstrapValidation(t *testing.T) {
 	cases := map[string]struct {
 		email, mobile, password string
 	}{
-		"invalid email":     {"not-an-email", "9876543210", "s3cret-password"},
-		"email over 255":    {strings.Repeat("a", 245) + "@example.org", "9876543210", "s3cret-password"},
-		"mobile over 20":    {"admin@example.org", "123456789012345678901", "s3cret-password"},
-		"short password":    {"admin@example.org", "9876543210", "short-pw"},
-		"whitespace passwd": {"admin@example.org", "9876543210", strings.Repeat(" ", 12)},
+		"invalid email":      {"not-an-email", "9876543210", "s3cret-password"},
+		"email over 255":     {strings.Repeat("a", 245) + "@example.org", "9876543210", "s3cret-password"},
+		"mobile over 20":     {"admin@example.org", "123456789012345678901", "s3cret-password"},
+		"short password":     {"admin@example.org", "9876543210", "short-pw"},
+		"whitespace passwd":  {"admin@example.org", "9876543210", strings.Repeat(" ", 12)},
+		"password over 1024": {"admin@example.org", "9876543210", strings.Repeat("a", 1025)},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -242,4 +243,13 @@ func TestBootstrapTenantOptionalFieldsAreNil(t *testing.T) {
 	assert.Nil(t, fake.tenantParams.Description)
 	assert.Nil(t, fake.tenantParams.ContactEmail)
 	assert.Nil(t, fake.tenantParams.ContactNo)
+}
+
+func TestBootstrapTenantNameCountsRunes(t *testing.T) {
+	fake := &fakeQuerier{}
+	name := strings.Repeat("ক", 100) // 100 runes, 300 bytes — within VARCHAR(255)
+
+	_, err := bootstrap(context.Background(), fake, "admin@example.org", "9876543210", "s3cret-password", TenantMeta{Name: name})
+	require.NoError(t, err)
+	assert.Equal(t, name, fake.tenantParams.Name)
 }

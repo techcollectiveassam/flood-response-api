@@ -108,6 +108,9 @@ func loadAuthConfig() (AuthConfig, error) {
 	if err != nil {
 		return AuthConfig{}, err
 	}
+	if ttl < time.Second {
+		return AuthConfig{}, fmt.Errorf("ACCESS_TOKEN_TTL must be at least 1s")
+	}
 	return AuthConfig{JWTSecret: secret, AccessTokenTTL: ttl}, nil
 }
 

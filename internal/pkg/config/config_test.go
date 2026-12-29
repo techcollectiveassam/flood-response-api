@@ -218,13 +218,15 @@ func TestLoadRejectsShortOrWhitespaceJWTSecret(t *testing.T) {
 
 func TestLoadRejectsInvalidAccessTokenTTL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
-	t.Setenv("ACCESS_TOKEN_TTL", "0s")
 
-	_, err := Load()
-	if err == nil {
-		t.Fatal("Load() error = nil, want an error")
-	}
-	if !strings.Contains(err.Error(), "ACCESS_TOKEN_TTL") {
-		t.Errorf("Load() error = %q, want it to mention ACCESS_TOKEN_TTL", err)
+	for _, ttl := range []string{"0s", "500ms"} {
+		t.Setenv("ACCESS_TOKEN_TTL", ttl)
+		_, err := Load()
+		if err == nil {
+			t.Fatalf("Load() with ACCESS_TOKEN_TTL=%q error = nil, want an error", ttl)
+		}
+		if !strings.Contains(err.Error(), "ACCESS_TOKEN_TTL") {
+			t.Errorf("Load() error = %q, want it to mention ACCESS_TOKEN_TTL", err)
+		}
 	}
 }

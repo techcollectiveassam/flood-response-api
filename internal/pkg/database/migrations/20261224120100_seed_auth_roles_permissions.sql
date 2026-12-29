@@ -37,6 +37,12 @@ JOIN roles r ON r.name = mapping.role_name
 JOIN permissions p ON p.name = mapping.permission_name;
 
 -- +goose Down
+DELETE FROM organization_memberships;
+
+DELETE FROM tenant_members;
+
+DELETE FROM organizations;
+
 DELETE FROM role_permissions
 WHERE role_id IN (
     SELECT id FROM roles

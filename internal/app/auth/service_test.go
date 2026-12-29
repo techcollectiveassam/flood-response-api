@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -191,4 +192,18 @@ func TestLoginPropagatesRepositoryError(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrInvalidCredentials))
 	assert.Equal(t, 500, apperror.HTTPStatus(err))
+}
+
+func TestLoginRejectsWhenVerificationSaturated(t *testing.T) {
+	service, _ := newTestService(repoWith(newTestUser(t, nil)))
+	for i := 0; i < maxConcurrentVerifications; i++ {
+		service.verifySem <- struct{}{}
+	}
+
+	_, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.ErrorIs(t, err, ErrTooManyConcurrentLogins)
+	assert.Equal(t, http.StatusServiceUnavailable, apperror.HTTPStatus(err))
+
+	_, err = service.Login(context.Background(), LoginRequest{Email: "nobody@example.org", Password: testPassword})
+	require.ErrorIs(t, err, ErrTooManyConcurrentLogins)
 }
