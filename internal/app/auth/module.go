@@ -13,7 +13,7 @@ type Module struct {
 func New(db *pgxpool.Pool, cfg config.AuthConfig) *Module {
 	repository := NewRepository(db)
 	tokens := authpkg.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
-	service := NewService(repository, tokens)
-	handler := NewHandler(service)
+	service := NewService(repository, tokens, cfg.RefreshTokenTTL)
+	handler := NewHandler(service, cfg.SecureCookies)
 	return &Module{handler: handler}
 }

@@ -11,3 +11,11 @@ type User struct {
 	DeletedAt       *time.Time
 	EmailVerifiedAt *time.Time
 }
+
+type RefreshToken struct {
+	ID        int64
+	UserID    int64
+	TokenHash string
+	ExpiresAt time.Time
+	RevokedAt *time.Time
+}

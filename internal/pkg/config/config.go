@@ -24,8 +24,10 @@ type CorsConfig struct {
 }
 
 type AuthConfig struct {
-	JWTSecret      string
-	AccessTokenTTL time.Duration
+	JWTSecret       string
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+	SecureCookies   bool
 }
 
 type SosConfig struct {
@@ -111,7 +113,19 @@ func loadAuthConfig() (AuthConfig, error) {
 	if ttl < time.Second {
 		return AuthConfig{}, fmt.Errorf("ACCESS_TOKEN_TTL must be at least 1s")
 	}
-	return AuthConfig{JWTSecret: secret, AccessTokenTTL: ttl}, nil
+	refreshTTL, err := durationValue("REFRESH_TOKEN_TTL", 7*24*time.Hour)
+	if err != nil {
+		return AuthConfig{}, err
+	}
+	if refreshTTL < time.Second {
+		return AuthConfig{}, fmt.Errorf("REFRESH_TOKEN_TTL must be at least 1s")
+	}
+	return AuthConfig{
+		JWTSecret:       secret,
+		AccessTokenTTL:  ttl,
+		RefreshTokenTTL: refreshTTL,
+		SecureCookies:   valueOrDefault("APP_ENV", "development") != "development",
+	}, nil
 }
 
 func loadCorsConfig() CorsConfig {

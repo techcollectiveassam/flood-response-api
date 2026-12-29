@@ -69,6 +69,7 @@ UPDATE refresh_tokens
 SET revoked_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND revoked_at IS NULL
+  AND expires_at > CURRENT_TIMESTAMP
 RETURNING id, user_id, token_hash, expires_at, revoked_at, created_at
 `
 

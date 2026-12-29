@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
@@ -11,17 +13,54 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service       *Service
+	secureCookies bool
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, secureCookies bool) *Handler {
+	return &Handler{
+		service:       service,
+		secureCookies: secureCookies,
+	}
 }
 
-const maxLoginBodyBytes = 8 << 10
+const (
+	maxLoginBodyBytes      = 8 << 10
+	refreshTokenCookieName = "refresh_token"
+	refreshTokenCookiePath = "/api/v1/auth"
+)
+
+func (h *Handler) setRefreshCookie(c *gin.Context, token string) {
+	ttl := h.service.RefreshTokenTTL()
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     refreshTokenCookieName,
+		Value:    token,
+		Path:     refreshTokenCookiePath,
+		MaxAge:   int(ttl.Seconds()),
+		Expires:  time.Now().Add(ttl),
+		HttpOnly: true,
+		Secure:   h.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (h *Handler) clearRefreshCookie(c *gin.Context) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     refreshTokenCookieName,
+		Value:    "",
+		Path:     refreshTokenCookiePath,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+		HttpOnly: true,
+		Secure:   h.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
 
 func (h *Handler) Login(c *gin.Context) {
 	logger := logging.FromContext(c.Request.Context())
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLoginBodyBytes)
 
@@ -39,7 +78,25 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
+	h.setRefreshCookie(c, result.refreshToken)
+	response.Data(c, http.StatusOK, result)
+}
+
+func (h *Handler) Refresh(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
+
+	token, _ := c.Cookie(refreshTokenCookieName)
+
+	result, err := h.service.Refresh(c.Request.Context(), token)
+	if err != nil {
+		if errors.Is(err, ErrInvalidRefreshToken) {
+			h.clearRefreshCookie(c)
+		}
+		response.Error(c, err)
+		return
+	}
+
+	h.setRefreshCookie(c, result.refreshToken)
 	response.Data(c, http.StatusOK, result)
 }

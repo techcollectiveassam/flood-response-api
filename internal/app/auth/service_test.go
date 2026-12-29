@@ -17,10 +17,36 @@ const testJWTSecret = "test-jwt-secret-for-auth-tests-0123456789"
 
 const testPassword = "correct-password"
 
+const testRefreshTokenTTL = 24 * time.Hour
+
 type fakeRepository struct {
 	usersByEmail  map[string]*User
 	usersByMobile map[string]*User
+	usersByID     map[int64]*User
 	lookupErr     error
+
+	refreshTokensByHash map[string]*RefreshToken
+	refreshTokensByID   map[int64]*RefreshToken
+	nextRefreshTokenID  int64
+	getRefreshErr       error
+	createRefreshErr    error
+	revokeRefreshErr    error
+	revokeUserErr       error
+	revokeUserCalls     []int64
+}
+
+func newFakeRepository() *fakeRepository {
+	return &fakeRepository{
+		usersByEmail:        map[string]*User{},
+		usersByMobile:       map[string]*User{},
+		usersByID:           map[int64]*User{},
+		refreshTokensByHash: map[string]*RefreshToken{},
+		refreshTokensByID:   map[int64]*RefreshToken{},
+	}
+}
+
+func (f *fakeRepository) WithTx(_ context.Context, fn func(Repository) error) error {
+	return fn(f)
 }
 
 func (f *fakeRepository) GetUserByEmail(_ context.Context, email string) (*User, error) {
@@ -41,6 +67,67 @@ func (f *fakeRepository) GetUserByMobile(_ context.Context, mobile string) (*Use
 		return user, nil
 	}
 	return nil, ErrUserNotFound
+}
+
+func (f *fakeRepository) GetUserByID(_ context.Context, id int64) (*User, error) {
+	if f.lookupErr != nil {
+		return nil, f.lookupErr
+	}
+	if user, ok := f.usersByID[id]; ok {
+		return user, nil
+	}
+	return nil, ErrUserNotFound
+}
+
+func (f *fakeRepository) CreateRefreshToken(_ context.Context, token *RefreshToken) error {
+	if f.createRefreshErr != nil {
+		return f.createRefreshErr
+	}
+	f.nextRefreshTokenID++
+	token.ID = f.nextRefreshTokenID
+	stored := *token
+	f.refreshTokensByID[stored.ID] = &stored
+	f.refreshTokensByHash[stored.TokenHash] = &stored
+	return nil
+}
+
+func (f *fakeRepository) GetRefreshTokenByHash(_ context.Context, tokenHash string) (*RefreshToken, error) {
+	if f.getRefreshErr != nil {
+		return nil, f.getRefreshErr
+	}
+	token, ok := f.refreshTokensByHash[tokenHash]
+	if !ok {
+		return nil, ErrRefreshTokenNotFound
+	}
+	copied := *token
+	return &copied, nil
+}
+
+func (f *fakeRepository) RevokeRefreshToken(_ context.Context, id int64) error {
+	if f.revokeRefreshErr != nil {
+		return f.revokeRefreshErr
+	}
+	token, ok := f.refreshTokensByID[id]
+	if !ok || token.RevokedAt != nil {
+		return ErrRefreshTokenNotFound
+	}
+	revokedAt := time.Now()
+	token.RevokedAt = &revokedAt
+	return nil
+}
+
+func (f *fakeRepository) RevokeUserRefreshTokens(_ context.Context, userID int64) error {
+	f.revokeUserCalls = append(f.revokeUserCalls, userID)
+	if f.revokeUserErr != nil {
+		return f.revokeUserErr
+	}
+	for _, token := range f.refreshTokensByID {
+		if token.UserID == userID && token.RevokedAt == nil {
+			revokedAt := time.Now()
+			token.RevokedAt = &revokedAt
+		}
+	}
+	return nil
 }
 
 func newTestUser(t *testing.T, mutate func(*User)) *User {
@@ -64,19 +151,28 @@ func newTestUser(t *testing.T, mutate func(*User)) *User {
 
 func newTestService(repo Repository) (*Service, *authpkg.TokenService) {
 	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
-	return NewService(repo, tokens), tokens
+	return NewService(repo, tokens, testRefreshTokenTTL), tokens
 }
 
 func repoWith(users ...*User) *fakeRepository {
-	repo := &fakeRepository{
-		usersByEmail:  map[string]*User{},
-		usersByMobile: map[string]*User{},
-	}
+	repo := newFakeRepository()
 	for _, user := range users {
 		repo.usersByEmail[user.Email] = user
 		repo.usersByMobile[user.Mobile] = user
+		repo.usersByID[user.ID] = user
 	}
 	return repo
+}
+
+func seedRefreshToken(t *testing.T, repo *fakeRepository, userID int64, rawToken string, expiresAt time.Time) *RefreshToken {
+	t.Helper()
+	token := &RefreshToken{
+		UserID:    userID,
+		TokenHash: authpkg.HashOpaqueToken(rawToken),
+		ExpiresAt: expiresAt,
+	}
+	require.NoError(t, repo.CreateRefreshToken(context.Background(), token))
+	return repo.refreshTokensByID[token.ID]
 }
 
 func TestLoginSuccessByEmail(t *testing.T) {
@@ -98,6 +194,24 @@ func TestLoginSuccessByMobile(t *testing.T) {
 	resp, err := service.Login(context.Background(), LoginRequest{Mobile: "9876543210", Password: testPassword})
 	require.NoError(t, err)
 	assert.NotEmpty(t, resp.AccessToken)
+}
+
+func TestLoginStoresHashedRefreshToken(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	service, _ := newTestService(repo)
+	before := time.Now()
+
+	resp, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.refreshToken)
+
+	require.Len(t, repo.refreshTokensByID, 1)
+	stored := repo.refreshTokensByID[1]
+	assert.Equal(t, int64(42), stored.UserID)
+	assert.Equal(t, authpkg.HashOpaqueToken(resp.refreshToken), stored.TokenHash)
+	assert.NotEqual(t, resp.refreshToken, stored.TokenHash)
+	assert.WithinDuration(t, before.Add(testRefreshTokenTTL), stored.ExpiresAt, 5*time.Second)
+	assert.Nil(t, stored.RevokedAt)
 }
 
 func TestLoginEmailPrecedenceOverMobile(t *testing.T) {
@@ -194,6 +308,17 @@ func TestLoginPropagatesRepositoryError(t *testing.T) {
 	assert.Equal(t, 500, apperror.HTTPStatus(err))
 }
 
+func TestLoginFailsWhenRefreshTokenCannotBeStored(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	repo.createRefreshErr = errors.New("db down")
+	service, _ := newTestService(repo)
+
+	_, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.Error(t, err)
+	assert.Equal(t, 500, apperror.HTTPStatus(err))
+	assert.Equal(t, "token_issue_failed", apperror.Code(err))
+}
+
 func TestLoginRejectsWhenVerificationSaturated(t *testing.T) {
 	service, _ := newTestService(repoWith(newTestUser(t, nil)))
 	for i := 0; i < maxConcurrentVerifications; i++ {
@@ -206,4 +331,180 @@ func TestLoginRejectsWhenVerificationSaturated(t *testing.T) {
 
 	_, err = service.Login(context.Background(), LoginRequest{Email: "nobody@example.org", Password: testPassword})
 	require.ErrorIs(t, err, ErrTooManyConcurrentLogins)
+}
+
+func TestRefreshRotatesRefreshToken(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	service, tokens := newTestService(repo)
+	login, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	oldRawToken := login.refreshToken
+	oldStored := repo.refreshTokensByID[1]
+	before := time.Now()
+
+	rotated, err := service.Refresh(context.Background(), oldRawToken)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer", rotated.TokenType)
+	assert.Equal(t, int64(time.Minute.Seconds()), rotated.ExpiresIn)
+	assert.NotEmpty(t, rotated.refreshToken)
+	assert.NotEqual(t, oldRawToken, rotated.refreshToken)
+
+	principal, err := tokens.Parse(rotated.AccessToken)
+	require.NoError(t, err)
+	assert.Equal(t, int64(42), principal.UserID)
+
+	assert.NotNil(t, oldStored.RevokedAt)
+	require.Len(t, repo.refreshTokensByID, 2)
+	newStored := repo.refreshTokensByID[2]
+	assert.Equal(t, int64(42), newStored.UserID)
+	assert.Equal(t, authpkg.HashOpaqueToken(rotated.refreshToken), newStored.TokenHash)
+	assert.Nil(t, newStored.RevokedAt)
+	assert.WithinDuration(t, before.Add(testRefreshTokenTTL), newStored.ExpiresAt, 5*time.Second)
+}
+
+func TestRefreshRejectsReusedTokenAndRevokesAllUserTokens(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	service, _ := newTestService(repo)
+	login, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	rotated, err := service.Refresh(context.Background(), login.refreshToken)
+	require.NoError(t, err)
+
+	_, err = service.Refresh(context.Background(), login.refreshToken)
+	require.ErrorIs(t, err, ErrInvalidRefreshToken)
+	assert.Equal(t, 401, apperror.HTTPStatus(err))
+	assert.Equal(t, []int64{42}, repo.revokeUserCalls)
+	for _, token := range repo.refreshTokensByID {
+		assert.NotNil(t, token.RevokedAt)
+	}
+
+	_, err = service.Refresh(context.Background(), rotated.refreshToken)
+	require.ErrorIs(t, err, ErrInvalidRefreshToken)
+}
+
+func TestRefreshReuseRevocationFailureStillRejects(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	service, _ := newTestService(repo)
+	login, err := service.Login(context.Background(), LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	require.NoError(t, repo.RevokeRefreshToken(context.Background(), 1))
+	repo.revokeUserErr = errors.New("db down")
+
+	_, err = service.Refresh(context.Background(), login.refreshToken)
+	require.ErrorIs(t, err, ErrInvalidRefreshToken)
+	assert.Equal(t, []int64{42}, repo.revokeUserCalls)
+}
+
+func TestRefreshRejectsMissingUnknownAndExpiredTokens(t *testing.T) {
+	user := newTestUser(t, nil)
+	repo := repoWith(user)
+	service, _ := newTestService(repo)
+
+	for _, token := range []string{"", "   ", "unknown-token"} {
+		_, err := service.Refresh(context.Background(), token)
+		require.ErrorIs(t, err, ErrInvalidRefreshToken)
+		assert.Equal(t, 401, apperror.HTTPStatus(err))
+	}
+
+	stored := seedRefreshToken(t, repo, user.ID, "expired-token", time.Now().Add(-time.Minute))
+	_, err := service.Refresh(context.Background(), "expired-token")
+	require.ErrorIs(t, err, ErrInvalidRefreshToken)
+	assert.Nil(t, stored.RevokedAt)
+	assert.Len(t, repo.refreshTokensByID, 1)
+}
+
+func TestRefreshRejectsMissingUserInactiveDeletedOrUnverified(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name   string
+		user   *User
+		mutate func(*User)
+	}{
+		{name: "missing user"},
+		{name: "inactive", mutate: func(u *User) { u.IsActive = false }},
+		{name: "deleted", mutate: func(u *User) { u.DeletedAt = &now }},
+		{name: "unverified email", mutate: func(u *User) { u.EmailVerifiedAt = nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeRepository()
+			userID := int64(42)
+			if tc.name != "missing user" {
+				user := newTestUser(t, tc.mutate)
+				repo = repoWith(user)
+				userID = user.ID
+			}
+			service, _ := newTestService(repo)
+			stored := seedRefreshToken(t, repo, userID, "valid-token", time.Now().Add(time.Hour))
+
+			_, err := service.Refresh(context.Background(), "valid-token")
+			require.ErrorIs(t, err, ErrInvalidRefreshToken)
+			assert.Equal(t, 401, apperror.HTTPStatus(err))
+			if tc.name == "missing user" {
+				assert.Nil(t, stored.RevokedAt)
+			} else {
+				// Inactive/deleted/unverified: presented token is revoked so
+				// it cannot revive on reactivation or verification.
+				assert.NotNil(t, stored.RevokedAt)
+			}
+		})
+	}
+}
+
+func TestRefreshPropagatesRepositoryErrors(t *testing.T) {
+	user := newTestUser(t, nil)
+
+	t.Run("lookup refresh token", func(t *testing.T) {
+		repo := repoWith(user)
+		repo.getRefreshErr = errors.New("db down")
+		service, _ := newTestService(repo)
+
+		_, err := service.Refresh(context.Background(), "some-token")
+		require.Error(t, err)
+		assert.False(t, errors.Is(err, ErrInvalidRefreshToken))
+		assert.Equal(t, 500, apperror.HTTPStatus(err))
+	})
+
+	t.Run("lookup user", func(t *testing.T) {
+		repo := repoWith(user)
+		seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
+		repo.lookupErr = errors.New("db down")
+		service, _ := newTestService(repo)
+
+		_, err := service.Refresh(context.Background(), "valid-token")
+		require.Error(t, err)
+		assert.False(t, errors.Is(err, ErrInvalidRefreshToken))
+		assert.Equal(t, 500, apperror.HTTPStatus(err))
+	})
+
+	t.Run("store rotated token", func(t *testing.T) {
+		repo := repoWith(user)
+		service, _ := newTestService(repo)
+		login, err := service.Login(context.Background(), LoginRequest{Email: user.Email, Password: testPassword})
+		require.NoError(t, err)
+		repo.createRefreshErr = errors.New("db down")
+
+		_, err = service.Refresh(context.Background(), login.refreshToken)
+		require.Error(t, err)
+		assert.Equal(t, 500, apperror.HTTPStatus(err))
+		assert.Equal(t, "token_issue_failed", apperror.Code(err))
+	})
+
+	t.Run("concurrent rotation", func(t *testing.T) {
+		repo := repoWith(user)
+		seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
+		repo.revokeRefreshErr = ErrRefreshTokenNotFound
+		service, _ := newTestService(repo)
+
+		_, err := service.Refresh(context.Background(), "valid-token")
+		require.ErrorIs(t, err, ErrInvalidRefreshToken)
+		assert.Equal(t, 401, apperror.HTTPStatus(err))
+	})
+}
+
+func TestNewServiceRefreshTokenTTLValidation(t *testing.T) {
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(newFakeRepository(), tokens, 0)
+	assert.Equal(t, defaultRefreshTokenTTL, service.RefreshTokenTTL())
+	assert.Panics(t, func() { NewService(newFakeRepository(), tokens, 500*time.Millisecond) })
 }

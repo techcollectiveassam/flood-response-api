@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
@@ -17,6 +18,7 @@ var (
 	ErrInvalidCredentials      = apperror.Unauthorized("invalid_credentials", "invalid email/mobile or password")
 	ErrEmailNotVerified        = apperror.Forbidden("email_not_verified", "email address is not verified")
 	ErrMissingIdentifier       = apperror.BadRequest("invalid_request", "email or mobile is required")
+	ErrInvalidRefreshToken     = apperror.Unauthorized("invalid_refresh_token", "invalid or expired refresh token")
 	ErrTooManyConcurrentLogins = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
 )
 
@@ -24,6 +26,8 @@ var (
 // (64 MiB each): 4 concurrent ≈ 256 MiB hashing memory. Excess attempts
 // fail fast instead of queueing.
 const maxConcurrentVerifications = 4
+
+const defaultRefreshTokenTTL = 7 * 24 * time.Hour
 
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
@@ -33,17 +37,29 @@ var dummyPasswordHash = sync.OnceValue(func() string {
 })
 
 type Service struct {
-	repository Repository
-	tokens     *authpkg.TokenService
-	verifySem  chan struct{}
+	repository      Repository
+	tokens          *authpkg.TokenService
+	refreshTokenTTL time.Duration
+	verifySem       chan struct{}
 }
 
-func NewService(repository Repository, tokens *authpkg.TokenService) *Service {
-	return &Service{
-		repository: repository,
-		tokens:     tokens,
-		verifySem:  make(chan struct{}, maxConcurrentVerifications),
+func NewService(repository Repository, tokens *authpkg.TokenService, refreshTokenTTL time.Duration) *Service {
+	if refreshTokenTTL <= 0 {
+		refreshTokenTTL = defaultRefreshTokenTTL
 	}
+	if refreshTokenTTL < time.Second {
+		panic("auth: refresh token TTL must be at least 1 second")
+	}
+	return &Service{
+		repository:      repository,
+		tokens:          tokens,
+		refreshTokenTTL: refreshTokenTTL,
+		verifySem:       make(chan struct{}, maxConcurrentVerifications),
+	}
+}
+
+func (s *Service) RefreshTokenTTL() time.Duration {
+	return s.refreshTokenTTL
 }
 
 func (s *Service) acquireVerification() bool {
@@ -116,16 +132,128 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 		return nil, ErrEmailNotVerified
 	}
 
-	token, err := s.tokens.Issue(user.ID)
+	result, err := s.issueSession(ctx, user.ID)
 	if err != nil {
-		logger.Error("login: issue token", "error", err)
-		return nil, apperror.Internal("token_issue_failed", "failed to issue access token", err)
+		logger.Error("login: issue session", "error", err)
+		return nil, apperror.Internal("token_issue_failed", "failed to issue tokens", err)
 	}
 
 	logger.Info("login succeeded", "user_id", user.ID)
+	return result, nil
+}
+
+func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse, error) {
+	logger := logging.FromContext(ctx)
+
+	if strings.TrimSpace(rawToken) == "" {
+		logger.Warn("refresh failed", "reason", "missing_refresh_token")
+		return nil, ErrInvalidRefreshToken
+	}
+
+	stored, err := s.repository.GetRefreshTokenByHash(ctx, authpkg.HashOpaqueToken(rawToken))
+	if err != nil {
+		if errors.Is(err, ErrRefreshTokenNotFound) {
+			logger.Warn("refresh failed", "reason", "invalid_refresh_token")
+			return nil, ErrInvalidRefreshToken
+		}
+		logger.Error("refresh: lookup refresh token", "error", err)
+		return nil, err
+	}
+
+	now := time.Now()
+	if stored.RevokedAt != nil {
+		// A revoked token presented again is treated as replay (theft or
+		// reuse): revoke every session for the user.
+		logger.Warn("refresh failed", "reason", "refresh_token_reuse", "user_id", stored.UserID)
+		if err := s.repository.RevokeUserRefreshTokens(ctx, stored.UserID); err != nil {
+			logger.Error("refresh: revoke user refresh tokens", "error", err)
+		}
+		return nil, ErrInvalidRefreshToken
+	}
+	if !stored.ExpiresAt.After(now) {
+		logger.Warn("refresh failed", "reason", "refresh_token_expired", "user_id", stored.UserID)
+		return nil, ErrInvalidRefreshToken
+	}
+
+	user, err := s.repository.GetUserByID(ctx, stored.UserID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			logger.Warn("refresh failed", "reason", "user_not_found", "user_id", stored.UserID)
+			return nil, ErrInvalidRefreshToken
+		}
+		logger.Error("refresh: lookup user", "error", err)
+		return nil, err
+	}
+	if !user.IsActive || user.DeletedAt != nil || (user.Email != "" && user.EmailVerifiedAt == nil) {
+		logger.Warn("refresh failed", "reason", "inactive_or_unverified_user", "user_id", user.ID)
+		// Revoke the presented token so it cannot revive if the account is
+		// later reactivated or verified. Best-effort: still reject.
+		if err := s.repository.RevokeRefreshToken(ctx, stored.ID); err != nil && !errors.Is(err, ErrRefreshTokenNotFound) {
+			logger.Error("refresh: revoke token for inactive user", "error", err)
+		}
+		return nil, ErrInvalidRefreshToken
+	}
+
+	accessToken, err := s.tokens.Issue(user.ID)
+	if err != nil {
+		logger.Error("refresh: issue access token", "error", err)
+		return nil, apperror.Internal("token_issue_failed", "failed to issue tokens", err)
+	}
+	newRawToken, newTokenHash, err := authpkg.NewOpaqueToken()
+	if err != nil {
+		logger.Error("refresh: generate refresh token", "error", err)
+		return nil, apperror.Internal("token_issue_failed", "failed to issue tokens", err)
+	}
+
+	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.RevokeRefreshToken(ctx, stored.ID); err != nil {
+			return err
+		}
+		return repo.CreateRefreshToken(ctx, &RefreshToken{
+			UserID:    user.ID,
+			TokenHash: newTokenHash,
+			ExpiresAt: now.Add(s.refreshTokenTTL),
+		})
+	})
+	if err != nil {
+		if errors.Is(err, ErrRefreshTokenNotFound) {
+			// Another request rotated the same token concurrently.
+			logger.Warn("refresh failed", "reason", "refresh_token_rotated", "user_id", stored.UserID)
+			return nil, ErrInvalidRefreshToken
+		}
+		logger.Error("refresh: rotate refresh token", "error", err)
+		return nil, apperror.Internal("token_issue_failed", "failed to issue tokens", err)
+	}
+
+	logger.Info("refresh succeeded", "user_id", user.ID)
+	return s.sessionResponse(accessToken, newRawToken), nil
+}
+
+func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {
 	return &LoginResponse{
-		AccessToken: token,
-		TokenType:   "Bearer",
-		ExpiresIn:   int64(math.Ceil(s.tokens.TTL().Seconds())),
-	}, nil
+		AccessToken:  accessToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int64(math.Ceil(s.tokens.TTL().Seconds())),
+		refreshToken: rawRefreshToken,
+	}
+}
+
+func (s *Service) issueSession(ctx context.Context, userID int64) (*LoginResponse, error) {
+	accessToken, err := s.tokens.Issue(userID)
+	if err != nil {
+		return nil, err
+	}
+	rawToken, tokenHash, err := authpkg.NewOpaqueToken()
+	if err != nil {
+		return nil, err
+	}
+	err = s.repository.CreateRefreshToken(ctx, &RefreshToken{
+		UserID:    userID,
+		TokenHash: tokenHash,
+		ExpiresAt: time.Now().Add(s.refreshTokenTTL),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.sessionResponse(accessToken, rawToken), nil
 }

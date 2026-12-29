@@ -23,8 +23,9 @@ func newTestRouter(t *testing.T, allowedOrigins ...string) *gin.Engine {
 		Logger: logger,
 		Config: &config.Config{
 			Auth: config.AuthConfig{
-				JWTSecret:      "router-test-jwt-secret-for-tests-0123456789",
-				AccessTokenTTL: time.Minute,
+				JWTSecret:       "router-test-jwt-secret-for-tests-0123456789",
+				AccessTokenTTL:  time.Minute,
+				RefreshTokenTTL: time.Hour,
 			},
 		},
 	})
@@ -62,7 +63,7 @@ func TestCORSAllowsConfiguredOriginOnPreflight(t *testing.T) {
 	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
 	assert.Contains(t, w.Header().Get("Access-Control-Allow-Methods"), http.MethodPost)
 	assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "Authorization")
-	assert.Empty(t, w.Header().Get("Access-Control-Allow-Credentials"))
+	assert.Equal(t, "true", w.Header().Get("Access-Control-Allow-Credentials"))
 }
 
 func TestCORSHeadersOnSimpleRequest(t *testing.T) {
@@ -151,4 +152,5 @@ func TestRouterRegistersAPIRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id/command-center"])
 	assert.True(t, routes["POST /api/v1/auth/login"])
+	assert.True(t, routes["POST /api/v1/auth/refresh"])
 }

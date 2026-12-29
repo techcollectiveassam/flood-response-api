@@ -29,4 +29,8 @@ type LoginResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
 	ExpiresIn   int64  `json:"expires_in"`
+
+	// refreshToken is returned to the handler for the httpOnly cookie only.
+	// Unexported so it can never be serialized into the JSON response.
+	refreshToken string
 }

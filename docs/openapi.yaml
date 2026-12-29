@@ -56,8 +56,10 @@ paths:
         short-lived access token. Unknown accounts, wrong passwords, and
         deactivated accounts all fail with the same `invalid_credentials`
         error. Accounts whose email is not verified are rejected with
-        `email_not_verified` (the bootstrap-created tenant superuser is
-        exempt). Refresh tokens arrive with the refresh increment.
+        `email_not_verified` (the bootstrap-created tenant superuser's email
+        is marked verified at creation). On success, a rotating refresh token
+        is also set in an httpOnly `refresh_token` cookie scoped to
+        `/api/v1/auth`.
       requestBody:
         required: true
         content:
@@ -78,6 +80,14 @@ paths:
       responses:
         "200":
           description: Login succeeded
+          headers:
+            Set-Cookie:
+              description: |
+                Rotating refresh token cookie (`refresh_token`). `HttpOnly`,
+                `SameSite=Lax`, `Path=/api/v1/auth`, `Secure` outside
+                `development`, and `Max-Age` equal to `REFRESH_TOKEN_TTL`.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -96,6 +106,41 @@ paths:
           $ref: "#/components/responses/InvalidCredentials"
         "403":
           $ref: "#/components/responses/EmailNotVerified"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Rotate the refresh token
+      description: |
+        Reads the `refresh_token` httpOnly cookie, validates and revokes the
+        stored refresh token, and issues a new short-lived access token plus a
+        rotated refresh token cookie. Presenting an already-revoked token
+        revokes all of the user's refresh tokens. A missing, unknown, expired,
+        revoked, or inactive/unverified account's token returns
+        `invalid_refresh_token` and clears the cookie.
+      parameters:
+        - name: refresh_token
+          in: cookie
+          required: false
+          description: Rotating refresh token issued by login or a previous refresh.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Tokens rotated
+          headers:
+            Set-Cookie:
+              description: Rotated refresh token cookie with the same attributes as login.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginData"
+        "401":
+          $ref: "#/components/responses/InvalidRefreshToken"
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/disasters:
@@ -772,7 +817,8 @@ components:
     EmailNotVerified:
       description: |
         The account's email address has not been verified yet. The
-        bootstrap-created tenant superuser is exempt from this check.
+        bootstrap-created tenant superuser's email is marked verified at
+        creation.
       content:
         application/json:
           schema:
@@ -781,6 +827,19 @@ components:
             error:
               code: email_not_verified
               message: email address is not verified
+    InvalidRefreshToken:
+      description: |
+        The refresh cookie is missing, unknown, expired, revoked, or belongs
+        to an account that is no longer active or verified. The cookie is
+        cleared.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: invalid_refresh_token
+              message: invalid or expired refresh token
   schemas:
     HealthStatus:
       type: object

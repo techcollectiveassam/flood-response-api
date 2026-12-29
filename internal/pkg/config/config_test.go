@@ -174,7 +174,9 @@ func TestLoadRequiresJWTSecret(t *testing.T) {
 func TestLoadUsesAuthDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
 	t.Setenv("JWT_SECRET", "config-test-jwt-secret-value-0123")
+	t.Setenv("APP_ENV", "")
 	t.Setenv("ACCESS_TOKEN_TTL", "")
+	t.Setenv("REFRESH_TOKEN_TTL", "")
 
 	configuration, err := Load()
 	if err != nil {
@@ -185,6 +187,12 @@ func TestLoadUsesAuthDefaults(t *testing.T) {
 	}
 	if configuration.Auth.AccessTokenTTL != 15*time.Minute {
 		t.Errorf("Auth.AccessTokenTTL = %s, want 15m", configuration.Auth.AccessTokenTTL)
+	}
+	if configuration.Auth.RefreshTokenTTL != 7*24*time.Hour {
+		t.Errorf("Auth.RefreshTokenTTL = %s, want 168h", configuration.Auth.RefreshTokenTTL)
+	}
+	if configuration.Auth.SecureCookies {
+		t.Error("Auth.SecureCookies = true, want false in development")
 	}
 }
 
@@ -198,6 +206,38 @@ func TestLoadReadsAccessTokenTTL(t *testing.T) {
 	}
 	if configuration.Auth.AccessTokenTTL != 5*time.Minute {
 		t.Errorf("Auth.AccessTokenTTL = %s, want 5m", configuration.Auth.AccessTokenTTL)
+	}
+}
+
+func TestLoadReadsRefreshTokenTTLAndSecureCookies(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("REFRESH_TOKEN_TTL", "48h")
+
+	configuration, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if configuration.Auth.RefreshTokenTTL != 48*time.Hour {
+		t.Errorf("Auth.RefreshTokenTTL = %s, want 48h", configuration.Auth.RefreshTokenTTL)
+	}
+	if !configuration.Auth.SecureCookies {
+		t.Error("Auth.SecureCookies = false, want true outside development")
+	}
+}
+
+func TestLoadRejectsInvalidRefreshTokenTTL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+
+	for _, ttl := range []string{"0s", "500ms", "not-a-duration"} {
+		t.Setenv("REFRESH_TOKEN_TTL", ttl)
+		_, err := Load()
+		if err == nil {
+			t.Fatalf("Load() with REFRESH_TOKEN_TTL=%q error = nil, want an error", ttl)
+		}
+		if !strings.Contains(err.Error(), "REFRESH_TOKEN_TTL") {
+			t.Errorf("Load() error = %q, want it to mention REFRESH_TOKEN_TTL", err)
+		}
 	}
 }
 
