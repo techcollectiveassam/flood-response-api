@@ -1,0 +1,29 @@
+meta {
+  name: Me - invalid token
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/auth/me
+  auth: none
+}
+
+headers {
+  Authorization: Bearer invalid-token
+}
+
+assert {
+  res.status: eq 401
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_token
+}
+
+tests {
+  test("invalid bearer token returns invalid_token", function() {
+    const err = res.getBody().error;
+    expect(err).to.have.property('code', 'invalid_token');
+    expect(err).to.have.property('message', 'invalid or expired token');
+  });
+}

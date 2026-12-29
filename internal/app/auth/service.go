@@ -19,6 +19,7 @@ var (
 	ErrEmailNotVerified        = apperror.Forbidden("email_not_verified", "email address is not verified")
 	ErrMissingIdentifier       = apperror.BadRequest("invalid_request", "email or mobile is required")
 	ErrInvalidRefreshToken     = apperror.Unauthorized("invalid_refresh_token", "invalid or expired refresh token")
+	ErrUnauthenticated         = apperror.Unauthorized("unauthenticated", "authentication required")
 	ErrTooManyConcurrentLogins = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
 )
 
@@ -265,6 +266,33 @@ func (s *Service) Logout(ctx context.Context, rawToken string) error {
 
 	logger.Info("logout succeeded", "user_id", stored.UserID)
 	return nil
+}
+
+// GetCurrentUser loads the user behind a valid access token. The JWT only
+// proves signature and expiry, so existence and account state are rechecked
+// here: a deleted or deactivated account's unexpired token is rejected.
+func (s *Service) GetCurrentUser(ctx context.Context, userID int64) (*MeResponse, error) {
+	logger := logging.FromContext(ctx)
+
+	user, err := s.repository.GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			logger.Warn("get current user failed", "reason", "user_not_found", "user_id", userID)
+			return nil, ErrUnauthenticated
+		}
+		logger.Error("get current user: lookup user", "error", err)
+		return nil, err
+	}
+	if !user.IsActive || user.DeletedAt != nil {
+		logger.Warn("get current user failed", "reason", "inactive_or_deleted_user", "user_id", user.ID)
+		return nil, ErrUnauthenticated
+	}
+
+	return &MeResponse{
+		Email:           user.Email,
+		Mobile:          user.Mobile,
+		EmailVerifiedAt: user.EmailVerifiedAt,
+	}, nil
 }
 
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {

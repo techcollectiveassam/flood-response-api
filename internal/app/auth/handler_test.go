@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,13 +17,15 @@ import (
 
 func newTestRouterWithOptions(repo Repository, secureCookies bool) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	service, _ := newTestService(repo)
+	service, tokens := newTestService(repo)
 	handler := NewHandler(service, secureCookies)
 
 	router := gin.New()
 	router.POST("/api/v1/auth/login", handler.Login)
 	router.POST("/api/v1/auth/refresh", handler.Refresh)
 	router.POST("/api/v1/auth/logout", handler.Logout)
+	protected := router.Group("", authpkg.Authenticate(tokens))
+	protected.GET("/api/v1/auth/me", handler.GetCurrentUser)
 	return router
 }
 
@@ -65,6 +68,28 @@ func postLogout(router *gin.Engine, refreshCookie *http.Cookie) *httptest.Respon
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+func getMe(router *gin.Engine, accessToken string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	if accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func accessTokenFromLogin(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Data struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.NotEmpty(t, body.Data.AccessToken)
+	return body.Data.AccessToken
 }
 
 func TestLoginHandlerSuccess(t *testing.T) {
@@ -276,4 +301,48 @@ func TestLogoutHandlerServerErrorKeepsCookie(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Nil(t, repo.refreshTokensByID[1].RevokedAt)
 	assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))
+}
+
+func TestGetCurrentUserHandlerSuccess(t *testing.T) {
+	user := newTestUser(t, nil)
+	router := newTestRouter(repoWith(user))
+	loginRec := postLogin(router, `{"email":"admin@example.org","password":"correct-password"}`)
+	require.Equal(t, http.StatusOK, loginRec.Code)
+
+	rec := getMe(router, accessTokenFromLogin(t, loginRec))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"email":"admin@example.org"`)
+	assert.Contains(t, rec.Body.String(), `"mobile":"9876543210"`)
+	assert.Contains(t, rec.Body.String(), `"email_verified_at":`)
+	assert.NotContains(t, rec.Body.String(), `"id":`)
+	assert.NotContains(t, rec.Body.String(), "password_hash")
+	assert.NotContains(t, rec.Body.String(), user.PasswordHash)
+}
+
+func TestGetCurrentUserHandlerRejectsMissingOrInvalidToken(t *testing.T) {
+	router := newTestRouter(repoWith(newTestUser(t, nil)))
+
+	rec := getMe(router, "")
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"unauthenticated"`)
+
+	rec = getMe(router, "not-a-real-token")
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_token"`)
+}
+
+func TestGetCurrentUserHandlerRejectsDeletedUserWithValidToken(t *testing.T) {
+	user := newTestUser(t, nil)
+	router := newTestRouter(repoWith(user))
+	loginRec := postLogin(router, `{"email":"admin@example.org","password":"correct-password"}`)
+	require.Equal(t, http.StatusOK, loginRec.Code)
+	accessToken := accessTokenFromLogin(t, loginRec)
+
+	// Token is still unexpired and correctly signed, but the account is gone.
+	now := time.Now()
+	user.DeletedAt = &now
+
+	rec := getMe(router, accessToken)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"unauthenticated"`)
 }

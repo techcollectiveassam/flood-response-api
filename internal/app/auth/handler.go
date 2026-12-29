@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
+	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/response"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/validation"
@@ -116,4 +117,20 @@ func (h *Handler) Logout(c *gin.Context) {
 
 	h.clearRefreshCookie(c)
 	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) GetCurrentUser(c *gin.Context) {
+	principal, ok := authpkg.FromGinContext(c)
+	if !ok {
+		response.Error(c, ErrUnauthenticated)
+		return
+	}
+
+	user, err := h.service.GetCurrentUser(c.Request.Context(), principal.UserID)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Data(c, http.StatusOK, user)
 }

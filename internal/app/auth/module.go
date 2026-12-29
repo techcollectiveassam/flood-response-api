@@ -8,6 +8,7 @@ import (
 
 type Module struct {
 	handler *Handler
+	tokens  *authpkg.TokenService
 }
 
 func New(db *pgxpool.Pool, cfg config.AuthConfig) *Module {
@@ -15,5 +16,5 @@ func New(db *pgxpool.Pool, cfg config.AuthConfig) *Module {
 	tokens := authpkg.NewTokenService(cfg.JWTSecret, cfg.AccessTokenTTL)
 	service := NewService(repository, tokens, cfg.RefreshTokenTTL)
 	handler := NewHandler(service, cfg.SecureCookies)
-	return &Module{handler: handler}
+	return &Module{handler: handler, tokens: tokens}
 }

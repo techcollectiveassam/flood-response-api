@@ -579,3 +579,55 @@ func TestLogoutPropagatesRepositoryErrors(t *testing.T) {
 		assert.Equal(t, 500, apperror.HTTPStatus(err))
 	})
 }
+
+func TestGetCurrentUserSuccess(t *testing.T) {
+	user := newTestUser(t, nil)
+	service, _ := newTestService(repoWith(user))
+
+	me, err := service.GetCurrentUser(context.Background(), user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, user.Email, me.Email)
+	assert.Equal(t, user.Mobile, me.Mobile)
+	assert.Equal(t, user.EmailVerifiedAt, me.EmailVerifiedAt)
+}
+
+func TestGetCurrentUserRejectsMissingInactiveOrDeleted(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name   string
+		mutate func(*User)
+	}{
+		{name: "inactive", mutate: func(u *User) { u.IsActive = false }},
+		{name: "deleted", mutate: func(u *User) { u.DeletedAt = &now }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			user := newTestUser(t, tc.mutate)
+			service, _ := newTestService(repoWith(user))
+
+			_, err := service.GetCurrentUser(context.Background(), user.ID)
+			require.ErrorIs(t, err, ErrUnauthenticated)
+			assert.Equal(t, 401, apperror.HTTPStatus(err))
+			assert.Equal(t, "unauthenticated", apperror.Code(err))
+		})
+	}
+
+	t.Run("missing user", func(t *testing.T) {
+		service, _ := newTestService(newFakeRepository())
+
+		_, err := service.GetCurrentUser(context.Background(), 42)
+		require.ErrorIs(t, err, ErrUnauthenticated)
+		assert.Equal(t, "unauthenticated", apperror.Code(err))
+	})
+}
+
+func TestGetCurrentUserPropagatesRepositoryError(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	repo.lookupErr = errors.New("db down")
+	service, _ := newTestService(repo)
+
+	_, err := service.GetCurrentUser(context.Background(), 42)
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrUnauthenticated))
+	assert.Equal(t, 500, apperror.HTTPStatus(err))
+}

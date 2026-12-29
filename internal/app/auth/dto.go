@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 type LoginRequest struct {
@@ -33,4 +34,12 @@ type LoginResponse struct {
 	// refreshToken is returned to the handler for the httpOnly cookie only.
 	// Unexported so it can never be serialized into the JSON response.
 	refreshToken string
+}
+
+// MeResponse is the current-user payload. It deliberately has no password
+// hash or other auth internals.
+type MeResponse struct {
+	Email           string     `json:"email"`
+	Mobile          string     `json:"mobile"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 }

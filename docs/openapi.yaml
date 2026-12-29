@@ -167,6 +167,35 @@ paths:
           description: Logged out and refresh cookie cleared
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: Get the current user
+      description: |
+        Returns the user identified by the bearer access token. The account
+        is rechecked on every call, so a deactivated or deleted account is
+        rejected even with an unexpired token.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeData"
+        "401":
+          description: |
+            Missing or malformed `Authorization` header (`unauthenticated`),
+            an invalid or expired access token (`invalid_token`), or the
+            account no longer exists or is inactive (`unauthenticated`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/disasters:
     post:
       tags: [disasters]
@@ -634,6 +663,11 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     SOSTrackingId:
       name: tracking_id
@@ -1045,6 +1079,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/LoginToken"
+    CurrentUser:
+      type: object
+      required: [email, mobile]
+      properties:
+        email:
+          type: string
+        mobile:
+          type: string
+        email_verified_at:
+          type: ["string", "null"]
+          format: date-time
+      additionalProperties: false
+    MeData:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/CurrentUser"
     LocationPayload:
       type: object
       required: [source]
