@@ -1,0 +1,26 @@
+meta {
+  name: Logout - invalid cookie
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/logout
+  auth: none
+}
+
+headers {
+  Cookie: refresh_token=invalid-token
+}
+
+assert {
+  res.status: eq 204
+}
+
+tests {
+  test("logout with an unknown token succeeds and clears the cookie", function() {
+    expect(res.getStatus()).to.equal(204);
+    const setCookie = [].concat(res.getHeader('Set-Cookie')).join(', ');
+    expect(setCookie).to.include('refresh_token=;');
+  });
+}

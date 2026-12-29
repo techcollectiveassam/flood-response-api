@@ -229,6 +229,44 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse,
 	return s.sessionResponse(accessToken, newRawToken), nil
 }
 
+// Logout revokes the presented refresh token, ending that session only.
+// It is idempotent: a missing, unknown, expired, or already-revoked token
+// is a success (a concurrent rotation or logout may have won the race, in
+// which case the token is already revoked). Unlike Refresh, presenting a
+// revoked token here does not trigger reuse mass-revocation: logout is a
+// deliberate call by the session holder, not a credential presentation.
+func (s *Service) Logout(ctx context.Context, rawToken string) error {
+	logger := logging.FromContext(ctx)
+
+	if strings.TrimSpace(rawToken) == "" {
+		return nil
+	}
+
+	stored, err := s.repository.GetRefreshTokenByHash(ctx, authpkg.HashOpaqueToken(rawToken))
+	if err != nil {
+		if errors.Is(err, ErrRefreshTokenNotFound) {
+			return nil
+		}
+		logger.Error("logout: lookup refresh token", "error", err)
+		return err
+	}
+	if stored.RevokedAt != nil {
+		return nil
+	}
+	if err := s.repository.RevokeRefreshToken(ctx, stored.ID); err != nil {
+		// NotFound: concurrently rotated, logged out, or expired at commit
+		// time — the token is unusable either way.
+		if errors.Is(err, ErrRefreshTokenNotFound) {
+			return nil
+		}
+		logger.Error("logout: revoke refresh token", "error", err)
+		return err
+	}
+
+	logger.Info("logout succeeded", "user_id", stored.UserID)
+	return nil
+}
+
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {
 	return &LoginResponse{
 		AccessToken:  accessToken,

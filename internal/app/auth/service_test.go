@@ -508,3 +508,74 @@ func TestNewServiceRefreshTokenTTLValidation(t *testing.T) {
 	assert.Equal(t, defaultRefreshTokenTTL, service.RefreshTokenTTL())
 	assert.Panics(t, func() { NewService(newFakeRepository(), tokens, 500*time.Millisecond) })
 }
+
+func TestLogoutRevokesOnlyPresentedRefreshToken(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	service, _ := newTestService(repo)
+	ctx := context.Background()
+
+	first, err := service.Login(ctx, LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	_, err = service.Login(ctx, LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+
+	require.NoError(t, service.Logout(ctx, first.refreshToken))
+	assert.NotNil(t, repo.refreshTokensByID[1].RevokedAt)
+	assert.Nil(t, repo.refreshTokensByID[2].RevokedAt)
+	assert.Empty(t, repo.revokeUserCalls)
+}
+
+func TestLogoutIsIdempotent(t *testing.T) {
+	user := newTestUser(t, nil)
+	repo := repoWith(user)
+	service, _ := newTestService(repo)
+	ctx := context.Background()
+
+	require.NoError(t, service.Logout(ctx, ""))
+	require.NoError(t, service.Logout(ctx, "   "))
+	require.NoError(t, service.Logout(ctx, "unknown-token"))
+
+	stored := seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
+	require.NoError(t, service.Logout(ctx, "valid-token"))
+	require.NotNil(t, stored.RevokedAt)
+	firstRevokedAt := *stored.RevokedAt
+
+	require.NoError(t, service.Logout(ctx, "valid-token"))
+	assert.Equal(t, firstRevokedAt, *stored.RevokedAt)
+	assert.Empty(t, repo.revokeUserCalls)
+}
+
+func TestLogoutMapsConcurrentRevocationToSuccess(t *testing.T) {
+	user := newTestUser(t, nil)
+	repo := repoWith(user)
+	service, _ := newTestService(repo)
+	seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
+	repo.revokeRefreshErr = ErrRefreshTokenNotFound
+
+	require.NoError(t, service.Logout(context.Background(), "valid-token"))
+}
+
+func TestLogoutPropagatesRepositoryErrors(t *testing.T) {
+	user := newTestUser(t, nil)
+
+	t.Run("lookup refresh token", func(t *testing.T) {
+		repo := repoWith(user)
+		repo.getRefreshErr = errors.New("db down")
+		service, _ := newTestService(repo)
+
+		err := service.Logout(context.Background(), "valid-token")
+		require.Error(t, err)
+		assert.Equal(t, 500, apperror.HTTPStatus(err))
+	})
+
+	t.Run("revoke refresh token", func(t *testing.T) {
+		repo := repoWith(user)
+		seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
+		repo.revokeRefreshErr = errors.New("db down")
+		service, _ := newTestService(repo)
+
+		err := service.Logout(context.Background(), "valid-token")
+		require.Error(t, err)
+		assert.Equal(t, 500, apperror.HTTPStatus(err))
+	})
+}

@@ -22,6 +22,7 @@ func newTestRouterWithOptions(repo Repository, secureCookies bool) *gin.Engine {
 	router := gin.New()
 	router.POST("/api/v1/auth/login", handler.Login)
 	router.POST("/api/v1/auth/refresh", handler.Refresh)
+	router.POST("/api/v1/auth/logout", handler.Logout)
 	return router
 }
 
@@ -48,6 +49,16 @@ func postLogin(router *gin.Engine, body string) *httptest.ResponseRecorder {
 
 func postRefresh(router *gin.Engine, refreshCookie *http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", nil)
+	if refreshCookie != nil {
+		req.AddCookie(refreshCookie)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func postLogout(router *gin.Engine, refreshCookie *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	if refreshCookie != nil {
 		req.AddCookie(refreshCookie)
 	}
@@ -205,5 +216,64 @@ func TestRefreshHandlerServerError(t *testing.T) {
 	repo.getRefreshErr = errors.New("db down")
 	rec := postRefresh(router, refreshCookie)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))
+}
+
+func TestLogoutHandlerRevokesRefreshTokenAndClearsCookie(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	router := newTestRouter(repo)
+	loginRec := postLogin(router, `{"email":"admin@example.org","password":"correct-password"}`)
+	require.Equal(t, http.StatusOK, loginRec.Code)
+	refreshCookie := cookieFrom(loginRec, refreshTokenCookieName)
+	require.NotNil(t, refreshCookie)
+
+	rec := postLogout(router, refreshCookie)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Empty(t, rec.Body.String())
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, "no-cache", rec.Header().Get("Pragma"))
+	assert.NotNil(t, repo.refreshTokensByID[1].RevokedAt)
+
+	cleared := cookieFrom(rec, refreshTokenCookieName)
+	require.NotNil(t, cleared)
+	assert.Empty(t, cleared.Value)
+	assert.True(t, cleared.HttpOnly)
+	assert.Equal(t, refreshTokenCookiePath, cleared.Path)
+	assert.True(t, cleared.Expires.Before(time.Now()))
+	assert.Less(t, cleared.MaxAge, 0)
+}
+
+func TestLogoutHandlerWithoutOrInvalidCookie(t *testing.T) {
+	router := newTestRouter(repoWith(newTestUser(t, nil)))
+
+	for _, cookie := range []*http.Cookie{
+		nil,
+		{Name: refreshTokenCookieName, Value: "invalid-token"},
+	} {
+		rec := postLogout(router, cookie)
+		assert.Equal(t, http.StatusNoContent, rec.Code)
+
+		cleared := cookieFrom(rec, refreshTokenCookieName)
+		require.NotNil(t, cleared)
+		assert.Empty(t, cleared.Value)
+		assert.True(t, cleared.HttpOnly)
+		assert.True(t, cleared.Expires.Before(time.Now()))
+		assert.Less(t, cleared.MaxAge, 0)
+	}
+}
+
+func TestLogoutHandlerServerErrorKeepsCookie(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	router := newTestRouter(repo)
+	loginRec := postLogin(router, `{"email":"admin@example.org","password":"correct-password"}`)
+	require.Equal(t, http.StatusOK, loginRec.Code)
+	refreshCookie := cookieFrom(loginRec, refreshTokenCookieName)
+	require.NotNil(t, refreshCookie)
+
+	// Revocation failed: cookie must NOT be cleared, so the client can retry.
+	repo.getRefreshErr = errors.New("db down")
+	rec := postLogout(router, refreshCookie)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Nil(t, repo.refreshTokensByID[1].RevokedAt)
 	assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))
 }

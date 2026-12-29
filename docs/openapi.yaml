@@ -143,6 +143,30 @@ paths:
           $ref: "#/components/responses/InvalidRefreshToken"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Log out
+      description: |
+        Revokes the refresh token from the `refresh_token` cookie, if one
+        exists, and clears the cookie. Only the presented session is ended;
+        the user's other sessions stay active. Idempotent: succeeds even
+        when no valid refresh cookie is present, so the endpoint does not
+        require an access token. The current access token remains valid
+        until it expires.
+      parameters:
+        - name: refresh_token
+          in: cookie
+          required: false
+          description: Rotating refresh token issued by login or a previous refresh.
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Logged out and refresh cookie cleared
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/disasters:
     post:
       tags: [disasters]

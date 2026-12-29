@@ -100,3 +100,20 @@ func (h *Handler) Refresh(c *gin.Context) {
 	h.setRefreshCookie(c, result.refreshToken)
 	response.Data(c, http.StatusOK, result)
 }
+
+func (h *Handler) Logout(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+
+	token, _ := c.Cookie(refreshTokenCookieName)
+
+	// Revoke first, clear the cookie only on success: if revocation fails
+	// (5xx), the cookie stays in the browser so the client can retry.
+	if err := h.service.Logout(c.Request.Context(), token); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	h.clearRefreshCookie(c)
+	c.Status(http.StatusNoContent)
+}
