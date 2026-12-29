@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Refuse to run the Bruno suite when the target stack is production.
+APP_ENV_VALUE="${APP_ENV:-}"
+if [ -z "$APP_ENV_VALUE" ] && [ -f .env ]; then
+  APP_ENV_VALUE=$(grep -E '^APP_ENV=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
+fi
+if [ "$APP_ENV_VALUE" = "production" ]; then
+  echo "error: refusing to run e2e with APP_ENV=production" >&2
+  exit 1
+fi
+
 E2E_PROJECT="${E2E_PROJECT:-flood-e2e}"
 COMPOSE="docker compose -p ${E2E_PROJECT} -f docker-compose.yml -f docker-compose.e2e.yml"
 

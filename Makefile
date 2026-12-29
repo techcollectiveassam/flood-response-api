@@ -71,6 +71,7 @@ test: ## Run all Go tests inside the running app container
 	docker compose exec -T app go test ./... -v -count=1
 
 test-bruno: ## Run Bruno collection tests against the running dev stack (fast inner loop)
+	@if [ "$(APP_ENV)" = "production" ]; then echo "error: refusing to run test-bruno with APP_ENV=production" >&2; exit 1; fi
 	@mkdir -p test-results
 	@docker compose up -d app >/dev/null 2>&1
 	docker compose run --rm --remove-orphans bruno run -r --env ci --reporter-junit /results/bruno-junit.xml $(BRUNO_ARGS)
