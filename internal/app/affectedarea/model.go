@@ -9,6 +9,9 @@ import (
 const (
 	StatusReported      = "reported"
 	StatusInvestigating = "investigating"
+	StatusVerified      = "verified"
+	StatusDisputed      = "disputed"
+	StatusResolved      = "resolved"
 )
 
 type AffectedArea struct {
@@ -21,6 +24,20 @@ type AffectedArea struct {
 	Geometry           string
 	Latitude           *float64
 	Longitude          *float64
+	Severity           string
+	VerificationStatus string
+	ReportCount        int64
+}
+
+// AffectedAreaMapItem is one public-map affected area. Geometry is a
+// GeoJSON string (Point or Polygon), already simplified for the zoom level;
+// rows without any geometry never reach the map. There is deliberately no
+// location label: the stored label cannot distinguish a place name from a
+// text-source free-text description.
+type AffectedAreaMapItem struct {
+	RefID              uuid.UUID
+	DisasterRefID      uuid.UUID
+	Geometry           string
 	Severity           string
 	VerificationStatus string
 	ReportCount        int64

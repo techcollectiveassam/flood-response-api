@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 )
 
 var ErrInvalidDisasterRef = apperror.BadRequest("invalid_request_body", "disaster_ref_id must be a valid UUID")
@@ -190,6 +191,49 @@ func (s *Service) ListAffectedAreas(ctx context.Context, page, limit int) (*List
 
 	logger.Debug("affected areas listed", "count", len(areas), "total", total)
 	return &ListAffectedAreasResult{Areas: areas, Total: total}, nil
+}
+
+// ListAffectedAreasMapResult is one capped page of public-map areas.
+type ListAffectedAreasMapResult struct {
+	Areas     []*AffectedAreaMapItem
+	Matching  int64
+	Truncated bool
+}
+
+// ListAffectedAreasMap returns every matching area intersecting the bbox,
+// simplified for the zoom level, capped at mapapi.MaxFeatures. One extra
+// row is fetched to detect truncation. Ordering is severity-first (set by
+// the query) so the worst-hit areas survive the cap.
+func (s *Service) ListAffectedAreasMap(ctx context.Context, params mapapi.Params) (*ListAffectedAreasMapResult, error) {
+	logger := logging.FromContext(ctx)
+
+	disasterID, err := s.repository.GetDisasterIDByRefID(ctx, params.DisasterRefID)
+	if err != nil {
+		if apperror.HTTPStatus(err) >= 500 {
+			logger.Error("list affected areas map: resolve disaster", "error", err)
+		}
+		return nil, err
+	}
+
+	areas, matching, err := s.repository.ListAffectedAreasMap(
+		ctx, disasterID, params.Statuses, params.BBox,
+		mapapi.SimplifyTolerance(params.Zoom), mapapi.MaxFeatures+1,
+	)
+	if err != nil {
+		if apperror.HTTPStatus(err) >= 500 {
+			logger.Error("list affected areas map", "error", err)
+		}
+		return nil, err
+	}
+
+	result := &ListAffectedAreasMapResult{
+		Areas:     areas[:min(len(areas), mapapi.MaxFeatures)],
+		Matching:  matching,
+		Truncated: len(areas) > mapapi.MaxFeatures,
+	}
+	logger.Debug("affected areas map listed", "zoom", params.Zoom, "count", len(result.Areas),
+		"matching", matching, "truncated", result.Truncated)
+	return result, nil
 }
 
 func (s *Service) GetAffectedAreaByRefID(ctx context.Context, refID uuid.UUID) (*AffectedArea, error) {

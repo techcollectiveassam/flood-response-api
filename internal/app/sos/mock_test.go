@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 )
 
 type mockRepository struct {
@@ -15,6 +16,11 @@ type mockRepository struct {
 	listResults         []*SOS
 	listTotal           int64
 	listErr             error
+	mapPoints           []*SOSMapPoint
+	mapClusters         []*SOSMapCluster
+	mapMatching         int64
+	mapErr              error
+	mapStatuses         []string
 	getByTrackingResult *SOS
 	getByTrackingErr    error
 	resolveErr          error
@@ -77,6 +83,22 @@ func (m *mockRepository) ListSOS(ctx context.Context, page, limit int) ([]*SOS, 
 		return nil, 0, m.listErr
 	}
 	return m.listResults, m.listTotal, nil
+}
+
+func (m *mockRepository) ListSOSMapPoints(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, limit int) ([]*SOSMapPoint, int64, error) {
+	m.mapStatuses = statuses
+	if m.mapErr != nil {
+		return nil, 0, m.mapErr
+	}
+	return m.mapPoints, m.mapMatching, nil
+}
+
+func (m *mockRepository) ListSOSMapClusters(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, cellSize float64, limit int) ([]*SOSMapCluster, int64, error) {
+	m.mapStatuses = statuses
+	if m.mapErr != nil {
+		return nil, 0, m.mapErr
+	}
+	return m.mapClusters, m.mapMatching, nil
 }
 
 func (m *mockRepository) GetSOSByTrackingID(ctx context.Context, trackingID uuid.UUID) (*SOS, error) {

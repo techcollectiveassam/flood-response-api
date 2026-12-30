@@ -1,0 +1,41 @@
+meta {
+  name: Setup affected area - polygon
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/affected-areas
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{mapDisasterRefId}}",
+    "description": "Map drill polygon secret description",
+    "location": {
+      "source": "map",
+      "name": "Map drill polygon area",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [91.70, 26.10],
+            [91.80, 26.10],
+            [91.80, 26.20],
+            [91.70, 26.20],
+            [91.70, 26.10]
+          ]
+        ]
+      }
+    },
+    "severity": "high"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}

@@ -15,14 +15,19 @@ import (
 
 func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []string) *gin.Engine {
 	router := gin.New()
-	router.Use(middleware.LoggingMiddleware(logger), gin.Recovery())
+	router.Use(middleware.LoggingMiddleware(logger))
 	if len(allowedOrigins) > 0 {
 		router.Use(cors.New(cors.Config{
-			AllowOrigins: allowedOrigins,
-			AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodOptions},
-			AllowHeaders: []string{"Content-Type"},
+			AllowOrigins:  allowedOrigins,
+			AllowMethods:  []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+			AllowHeaders:  []string{"Content-Type", "If-None-Match", "Authorization"},
+			ExposeHeaders: []string{"ETag"},
 		}))
+		router.Use(middleware.VaryOriginMiddleware())
 	}
+	// CORS must run before gzip: CORS replaces the Vary header when it sets
+	// Vary: Origin, and gzip then appends Accept-Encoding to it.
+	router.Use(middleware.GzipMiddleware(), gin.Recovery())
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
 		validation.RegisterJSONTagNames(v)
 	}
@@ -31,6 +36,7 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 	})
 
 	v1 := router.Group("/api/v1")
+	features.Auth.RegisterRoutes(v1)
 	features.AffectedArea.RegisterRoutes(v1)
 	features.CommandCenter.RegisterRoutes(v1)
 	features.Disaster.RegisterRoutes(v1)

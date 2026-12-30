@@ -1,0 +1,47 @@
+meta {
+  name: Setup affected area - polygon with hole
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/api/v1/affected-areas
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "disaster_ref_id": "{{mapDisasterRefId}}",
+    "location": {
+      "source": "map",
+      "name": "Map drill hole area",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [92.0, 26.0],
+            [92.2, 26.0],
+            [92.2, 26.2],
+            [92.0, 26.2],
+            [92.0, 26.0]
+          ],
+          [
+            [92.05, 26.05],
+            [92.15, 26.05],
+            [92.15, 26.15],
+            [92.05, 26.15],
+            [92.05, 26.05]
+          ]
+        ]
+      }
+    },
+    "severity": "low"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+}

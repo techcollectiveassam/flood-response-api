@@ -12,6 +12,7 @@ import (
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database/sqlcgen"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 )
 
 var ErrDisasterNotFound = apperror.NotFound("disaster_not_found", "disaster not found")
@@ -21,6 +22,8 @@ type Repository interface {
 	FindDuplicate(ctx context.Context, disasterID int32, mobile, geometry string, radiusMeters float64) (*SOS, error)
 	IncrementReportCount(ctx context.Context, id int64) (*SOS, error)
 	ListSOS(ctx context.Context, page, limit int) ([]*SOS, int64, error)
+	ListSOSMapPoints(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, limit int) ([]*SOSMapPoint, int64, error)
+	ListSOSMapClusters(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, cellSize float64, limit int) ([]*SOSMapCluster, int64, error)
 	GetSOSByTrackingID(ctx context.Context, trackingID uuid.UUID) (*SOS, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 }
@@ -169,6 +172,63 @@ func (r *PostgresRepository) ListSOS(ctx context.Context, page, limit int) ([]*S
 		sosList[i] = sosFromRow(row.ID, row.TrackingID, row.DisasterID, row.Geometry, row.ReporterMobile, row.Message, row.Status, row.ReportCount, row.CreatedAt, row.UpdatedAt)
 	}
 	return sosList, total, nil
+}
+
+func (r *PostgresRepository) ListSOSMapPoints(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, limit int) ([]*SOSMapPoint, int64, error) {
+	rows, err := r.queries.ListSOSMapPoints(ctx, sqlcgen.ListSOSMapPointsParams{
+		DisasterID: disasterID,
+		Column2:    statuses,
+		Column3:    bbox.MinLng,
+		Column4:    bbox.MinLat,
+		Column5:    bbox.MaxLng,
+		Column6:    bbox.MaxLat,
+		Limit:      int32(limit),
+	})
+	if err != nil {
+		return nil, 0, database.TranslateError(err)
+	}
+
+	points := make([]*SOSMapPoint, len(rows))
+	var matching int64
+	for i, row := range rows {
+		points[i] = &SOSMapPoint{
+			Latitude:    row.Latitude,
+			Longitude:   row.Longitude,
+			Status:      row.Status,
+			ReportCount: row.ReportCount,
+			CreatedAt:   row.CreatedAt,
+		}
+		matching = row.MatchingTotal
+	}
+	return points, matching, nil
+}
+
+func (r *PostgresRepository) ListSOSMapClusters(ctx context.Context, disasterID int32, statuses []string, bbox mapapi.BBox, cellSize float64, limit int) ([]*SOSMapCluster, int64, error) {
+	rows, err := r.queries.ListSOSMapClusters(ctx, sqlcgen.ListSOSMapClustersParams{
+		DisasterID: disasterID,
+		Column2:    statuses,
+		Column3:    bbox.MinLng,
+		Column4:    bbox.MinLat,
+		Column5:    bbox.MaxLng,
+		Column6:    bbox.MaxLat,
+		Column7:    cellSize,
+		Limit:      int32(limit),
+	})
+	if err != nil {
+		return nil, 0, database.TranslateError(err)
+	}
+
+	clusters := make([]*SOSMapCluster, len(rows))
+	var matching int64
+	for i, row := range rows {
+		clusters[i] = &SOSMapCluster{
+			Count:     row.PointCount,
+			Latitude:  row.Latitude,
+			Longitude: row.Longitude,
+		}
+		matching = row.MatchingTotal
+	}
+	return clusters, matching, nil
 }
 
 func (r *PostgresRepository) GetSOSByTrackingID(ctx context.Context, trackingID uuid.UUID) (*SOS, error) {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/techcollectiveassam/flood-response-api/internal/app/affectedarea"
+	"github.com/techcollectiveassam/flood-response-api/internal/app/auth"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/commandcenter"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/disaster"
 	"github.com/techcollectiveassam/flood-response-api/internal/app/reliefrequest"
@@ -10,6 +11,7 @@ import (
 
 // Features holds the entry points for the application's feature modules.
 type Features struct {
+	Auth          *auth.Module
 	AffectedArea  *affectedarea.Module
 	Disaster      *disaster.Module
 	SOS           *sos.Module
@@ -19,6 +21,10 @@ type Features struct {
 
 func NewFeatures(application *Application) *Features {
 	return &Features{
+		Auth: auth.New(
+			application.DB,
+			application.Config.Auth,
+		),
 		AffectedArea: affectedarea.New(
 			application.DB,
 			application.Config,

@@ -1,0 +1,18 @@
+meta {
+  name: SOS map - unknown disaster returns 404
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id=00000000-0000-0000-0000-000000000000&bbox=91.5,25.9,92.1,26.3&zoom=15
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq disaster_not_found
+}

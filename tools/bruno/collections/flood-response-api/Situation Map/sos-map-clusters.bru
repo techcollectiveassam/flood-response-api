@@ -1,0 +1,36 @@
+meta {
+  name: SOS map - clusters at low zoom
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=8
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+  res.body.meta: isJson
+}
+
+tests {
+  test("nearby SOS are aggregated into one cluster", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').with.lengthOf(1);
+    expect(body.data[0].type).to.equal('cluster');
+    expect(body.data[0].count).to.equal(2);
+    expect(body.data[0]).to.have.property('latitude');
+    expect(body.data[0]).to.have.property('longitude');
+  });
+
+  test("matching counts individual SOS requests behind the clusters", function() {
+    const meta = res.getBody().meta;
+    expect(meta.returned).to.equal(1);
+    expect(meta.matching).to.equal(2);
+    expect(meta.truncated).to.equal(false);
+  });
+}

@@ -1,0 +1,26 @@
+meta {
+  name: SOS map - conditional GET returns 304
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=15
+  body: none
+  auth: none
+}
+
+headers {
+  If-None-Match: {{mapSosEtag}}
+}
+
+assert {
+  res.status: eq 304
+}
+
+tests {
+  test("revalidation with the cached ETag returns not modified", function() {
+    expect(res.status).to.equal(304);
+    expect(res.getHeader('etag')).to.equal(bru.getEnvVar("mapSosEtag"));
+  });
+}

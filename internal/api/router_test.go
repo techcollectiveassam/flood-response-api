@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -19,7 +21,12 @@ func newTestRouter(t *testing.T, allowedOrigins ...string) *gin.Engine {
 	logger := slog.Default()
 	features := app.NewFeatures(&app.Application{
 		Logger: logger,
-		Config: &config.Config{},
+		Config: &config.Config{
+			Auth: config.AuthConfig{
+				JWTSecret:      "router-test-jwt-secret-for-tests-0123456789",
+				AccessTokenTTL: time.Minute,
+			},
+		},
 	})
 	return NewRouter(features, logger, allowedOrigins)
 }
@@ -46,7 +53,7 @@ func TestCORSAllowsConfiguredOriginOnPreflight(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/api/v1/sos", nil)
 	req.Header.Set("Origin", "https://app.example.org")
 	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-	req.Header.Set("Access-Control-Request-Headers", "Content-Type")
+	req.Header.Set("Access-Control-Request-Headers", "Content-Type, Authorization")
 	w := httptest.NewRecorder()
 
 	router.ServeHTTP(w, req)
@@ -54,6 +61,7 @@ func TestCORSAllowsConfiguredOriginOnPreflight(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
 	assert.Contains(t, w.Header().Get("Access-Control-Allow-Methods"), http.MethodPost)
+	assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "Authorization")
 	assert.Empty(t, w.Header().Get("Access-Control-Allow-Credentials"))
 }
 
@@ -68,6 +76,37 @@ func TestCORSHeadersOnSimpleRequest(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
+}
+
+func TestCORSPreservesAcceptEncodingInVary(t *testing.T) {
+	router := newTestRouter(t, "https://app.example.org")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+	req.Header.Set("Origin", "https://app.example.org")
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
+	vary := strings.Join(w.Header().Values("Vary"), ", ")
+	assert.Contains(t, vary, "Origin")
+	assert.Contains(t, vary, "Accept-Encoding")
+}
+
+func TestCORSVaryOriginOnDirectMapRequest(t *testing.T) {
+	router := newTestRouter(t, "https://app.example.org")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/map/sos", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+	vary := strings.Join(w.Header().Values("Vary"), ", ")
+	assert.Contains(t, vary, "Origin")
+	assert.Contains(t, vary, "Accept-Encoding")
 }
 
 func TestCORSBlocksUnlistedOrigin(t *testing.T) {
@@ -111,4 +150,5 @@ func TestRouterRegistersAPIRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/v1/disasters"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id/command-center"])
+	assert.True(t, routes["POST /api/v1/auth/login"])
 }

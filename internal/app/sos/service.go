@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/map"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/pagination"
 )
 
@@ -143,6 +144,63 @@ func (s *Service) ListSOS(ctx context.Context, page, limit int) (*pagination.Res
 
 	logger.Debug("sos listed", "count", len(sosList), "total", total)
 	return &pagination.Result[*SOS]{Items: sosList, Total: total}, nil
+}
+
+// SOSMapResult is one page of public-map SOS data: either individual
+// masked points or low-zoom clusters, never both.
+type SOSMapResult struct {
+	Points    []*SOSMapPoint
+	Clusters  []*SOSMapCluster
+	Matching  int64
+	Truncated bool
+	Clustered bool
+}
+
+// ListSOSMap returns every matching SOS with a location inside the bbox,
+// capped at mapapi.MaxFeatures. One extra row is fetched to detect
+// truncation. Points are newest-first; clusters are largest-first.
+func (s *Service) ListSOSMap(ctx context.Context, params mapapi.Params) (*SOSMapResult, error) {
+	logger := logging.FromContext(ctx)
+
+	disasterID, err := s.repository.GetDisasterIDByRefID(ctx, params.DisasterRefID)
+	if err != nil {
+		if apperror.HTTPStatus(err) >= 500 {
+			logger.Error("list sos map: resolve disaster", "error", err)
+		}
+		return nil, err
+	}
+
+	limit := mapapi.MaxFeatures + 1
+	result := &SOSMapResult{Clustered: params.Clustered()}
+
+	if params.Clustered() {
+		clusters, matching, err := s.repository.ListSOSMapClusters(ctx, disasterID, params.Statuses, params.BBox, mapapi.CellSize(params.Zoom), limit)
+		if err != nil {
+			if apperror.HTTPStatus(err) >= 500 {
+				logger.Error("list sos map clusters", "error", err)
+			}
+			return nil, err
+		}
+		result.Matching = matching
+		result.Truncated = len(clusters) > mapapi.MaxFeatures
+		result.Clusters = clusters[:min(len(clusters), mapapi.MaxFeatures)]
+	} else {
+		points, matching, err := s.repository.ListSOSMapPoints(ctx, disasterID, params.Statuses, params.BBox, limit)
+		if err != nil {
+			if apperror.HTTPStatus(err) >= 500 {
+				logger.Error("list sos map points", "error", err)
+			}
+			return nil, err
+		}
+		result.Matching = matching
+		result.Truncated = len(points) > mapapi.MaxFeatures
+		result.Points = points[:min(len(points), mapapi.MaxFeatures)]
+	}
+
+	logger.Debug("sos map listed", "zoom", params.Zoom, "clustered", result.Clustered,
+		"points", len(result.Points), "clusters", len(result.Clusters),
+		"matching", result.Matching, "truncated", result.Truncated)
+	return result, nil
 }
 
 func (s *Service) GetSOSByTrackingID(ctx context.Context, trackingID uuid.UUID) (*SOS, error) {

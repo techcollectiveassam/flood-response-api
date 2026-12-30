@@ -40,6 +40,14 @@ func Conflict(code, message string) *Error {
 	return New(http.StatusConflict, code, message)
 }
 
+func Unauthorized(code, message string) *Error {
+	return New(http.StatusUnauthorized, code, message)
+}
+
+func Forbidden(code, message string) *Error {
+	return New(http.StatusForbidden, code, message)
+}
+
 func Internal(code, message string, cause ...error) *Error {
 	return New(http.StatusInternalServerError, code, message, cause...)
 }

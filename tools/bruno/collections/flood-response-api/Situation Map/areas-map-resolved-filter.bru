@@ -1,0 +1,26 @@
+meta {
+  name: Affected areas map - resolved filter
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/affected-areas?disaster_ref_id={{mapDisasterRefId}}&bbox=91.5,25.9,92.1,26.3&zoom=12&status=resolved
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("resolved areas are excluded by default and empty when filtered explicitly", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').that.is.empty;
+    expect(body.meta.returned).to.equal(0);
+    expect(body.meta.matching).to.equal(0);
+  });
+}

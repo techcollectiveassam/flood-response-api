@@ -1,0 +1,26 @@
+meta {
+  name: SOS map - bbox probing cannot reveal precise coordinates
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/api/v1/map/sos?disaster_ref_id={{mapDisasterRefId}}&bbox=91.7371,26.1441,91.738,26.145&zoom=15
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body: isJson
+  res.body.data: isJson
+}
+
+tests {
+  test("membership is decided on masked coordinates, not precise ones", function() {
+    const body = res.getBody();
+    expect(body.data).to.be.an('array').that.is.empty;
+    expect(body.meta.returned).to.equal(0);
+    expect(body.meta.matching).to.equal(0);
+  });
+}
