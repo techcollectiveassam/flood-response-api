@@ -118,5 +118,9 @@ FROM (
             ST_MakeEnvelope($3, $4, $5, $6, 4326))
 ) s
 GROUP BY ST_SnapToGrid(s.geom, s.cell, s.cell)
-ORDER BY point_count DESC
+-- Tie-break on the rounded centroid, then the grid cell itself (unique per
+-- group), so LIMIT and the weak ETag over the payload are deterministic.
+ORDER BY point_count DESC, longitude, latitude,
+         ST_X(ST_SnapToGrid(s.geom, s.cell, s.cell)),
+         ST_Y(ST_SnapToGrid(s.geom, s.cell, s.cell))
 LIMIT $8;

@@ -68,6 +68,8 @@ type Querier interface {
 	ListPermissions(ctx context.Context) ([]Permission, error)
 	ListRolePermissionNames(ctx context.Context, roleID int64) ([]string, error)
 	ListRoles(ctx context.Context) ([]Role, error)
+	// Tie-break on the rounded centroid, then the grid cell itself (unique per
+	// group), so LIMIT and the weak ETag over the payload are deterministic.
 	ListSOSMapClusters(ctx context.Context, arg ListSOSMapClustersParams) ([]ListSOSMapClustersRow, error)
 	ListSOSMapPoints(ctx context.Context, arg ListSOSMapPointsParams) ([]ListSOSMapPointsRow, error)
 	ListSOSRequests(ctx context.Context, arg ListSOSRequestsParams) ([]ListSOSRequestsRow, error)
