@@ -151,6 +151,7 @@ func TestRouterRegistersAPIRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/v1/disasters"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id/command-center"])
+	assert.True(t, routes["POST /api/v1/auth/register"])
 	assert.True(t, routes["POST /api/v1/auth/login"])
 	assert.True(t, routes["POST /api/v1/auth/refresh"])
 	assert.True(t, routes["POST /api/v1/auth/logout"])

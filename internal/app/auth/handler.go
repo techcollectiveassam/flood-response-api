@@ -26,7 +26,7 @@ func NewHandler(service *Service, secureCookies bool) *Handler {
 }
 
 const (
-	maxLoginBodyBytes      = 8 << 10
+	maxAuthBodyBytes       = 8 << 10
 	refreshTokenCookieName = "refresh_token"
 	refreshTokenCookiePath = "/api/v1/auth"
 )
@@ -63,7 +63,7 @@ func (h *Handler) Login(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLoginBodyBytes)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
 
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -117,6 +117,29 @@ func (h *Handler) Logout(c *gin.Context) {
 
 	h.clearRefreshCookie(c)
 	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) Register(c *gin.Context) {
+	logger := logging.FromContext(c.Request.Context())
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
+
+	var req RegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Warn("register: invalid request body", "error", err)
+		response.Error(c, apperror.BadRequest("invalid_request_body", validation.MessageValidationFailed).WithDetails(validation.Details(err)))
+		return
+	}
+
+	result, err := h.service.Register(c.Request.Context(), req)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Data(c, http.StatusCreated, result)
 }
 
 func (h *Handler) GetCurrentUser(c *gin.Context) {

@@ -10,17 +10,24 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/validation"
 )
 
 func newTestRouterWithOptions(repo Repository, secureCookies bool) *gin.Engine {
 	gin.SetMode(gin.TestMode)
+	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
+		validation.RegisterJSONTagNames(v)
+	}
 	service, tokens := newTestService(repo)
 	handler := NewHandler(service, secureCookies)
 
 	router := gin.New()
+	router.POST("/api/v1/auth/register", handler.Register)
 	router.POST("/api/v1/auth/login", handler.Login)
 	router.POST("/api/v1/auth/refresh", handler.Refresh)
 	router.POST("/api/v1/auth/logout", handler.Logout)
@@ -65,6 +72,14 @@ func postLogout(router *gin.Engine, refreshCookie *http.Cookie) *httptest.Respon
 	if refreshCookie != nil {
 		req.AddCookie(refreshCookie)
 	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func postRegister(router *gin.Engine, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
@@ -345,4 +360,36 @@ func TestGetCurrentUserHandlerRejectsDeletedUserWithValidToken(t *testing.T) {
 	rec := getMe(router, accessToken)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"code":"unauthenticated"`)
+}
+
+func TestRegisterHandlerSuccessMobileOnly(t *testing.T) {
+	repo := newFakeRepository()
+	router := newTestRouter(repo)
+
+	rec := postRegister(router, `{"mobile":"9876543210","password":"test-password-123"}`)
+	assert.Equal(t, http.StatusCreated, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"mobile":"9876543210"`)
+	assert.Contains(t, rec.Body.String(), `"email":null`)
+	assert.Contains(t, rec.Body.String(), `"email_verified_at":null`)
+	assert.NotContains(t, rec.Body.String(), "access_token")
+	assert.NotContains(t, rec.Body.String(), "password_hash")
+	assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))
+	assert.True(t, repo.volunteersByUserID[1])
+}
+
+func TestRegisterHandlerRejectsShortPasswordAndMissingMobile(t *testing.T) {
+	router := newTestRouter(newFakeRepository())
+
+	rec := postRegister(router, `{"mobile":"9876543210","password":"short"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_request_body"`)
+	assert.Contains(t, rec.Body.String(), `"field":"password"`)
+
+	rec = postRegister(router, `{"password":"test-password-123"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"field":"mobile"`)
+
+	rec = postRegister(router, `{"email":"new@example.org","mobile":"9876543210","password":"test-password-123"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"email_registration_disabled"`)
 }

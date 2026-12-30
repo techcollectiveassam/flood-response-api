@@ -1,0 +1,118 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
+	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+)
+
+// TestRegisterPostgres exercises registration, the nullable-email migration
+// triggers, and transaction rollback against a real migrated Postgres:
+//
+//	AUTH_TEST_DATABASE_URL=postgres://... go test ./internal/app/auth/ -run TestRegisterPostgres
+func TestRegisterPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	// Registered first so it runs last: user cleanup below (registered
+	// later) still has a live pool.
+	t.Cleanup(pool.Close)
+
+	base := time.Now().UnixNano() % 900_000_000
+	mobile := func(i int64) string { return fmt.Sprintf("9%09d", base+i) }
+
+	var createdUserIDs []int64
+	t.Cleanup(func() {
+		cleanupCtx := context.Background()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM tenant_members WHERE user_id = ANY($1)`, createdUserIDs)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM organization_memberships WHERE user_id = ANY($1)`, createdUserIDs)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM volunteers WHERE user_id = ANY($1)`, createdUserIDs)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM users WHERE id = ANY($1)`, createdUserIDs)
+	})
+
+	repo := NewRepository(pool)
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(repo, tokens, time.Hour)
+
+	// Two mobile-only volunteers: multiple NULL emails must coexist.
+	for i := int64(0); i < 2; i++ {
+		resp, err := service.Register(ctx, RegisterRequest{Mobile: mobile(i), Password: testRegistrationPassword})
+		require.NoError(t, err)
+		assert.Nil(t, resp.Email)
+
+		user, err := repo.GetUserByMobile(ctx, mobile(i))
+		require.NoError(t, err)
+		createdUserIDs = append(createdUserIDs, user.ID)
+	}
+
+	var volunteerCount int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM volunteers WHERE user_id = ANY($1)`, createdUserIDs).Scan(&volunteerCount)
+	require.NoError(t, err)
+	assert.Equal(t, 2, volunteerCount)
+
+	// Mobile-only login works after registration.
+	loginResp, err := service.Login(ctx, LoginRequest{Mobile: mobile(0), Password: testRegistrationPassword})
+	require.NoError(t, err)
+	assert.NotEmpty(t, loginResp.AccessToken)
+
+	// Duplicate mobile surfaces as a conflict through the real repository.
+	_, err = service.Register(ctx, RegisterRequest{Mobile: mobile(0), Password: testRegistrationPassword})
+	require.Error(t, err)
+	assert.Equal(t, 409, apperror.HTTPStatus(err))
+	assert.Equal(t, "duplicate_record", apperror.Code(err))
+
+	// Rollback: a failure after CreateUser inside WithTx leaves no user.
+	rollbackMobile := mobile(50)
+	err = repo.WithTx(ctx, func(txRepo Repository) error {
+		if err := txRepo.CreateUser(ctx, &User{Mobile: rollbackMobile, PasswordHash: "x"}); err != nil {
+			return err
+		}
+		return errors.New("boom")
+	})
+	require.Error(t, err)
+	_, err = repo.GetUserByMobile(ctx, rollbackMobile)
+	require.ErrorIs(t, err, ErrUserNotFound)
+
+	// Triggers: privileged membership requires a real email.
+	privilegedMobile := mobile(60)
+	var privilegedID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO users (email, mobile, password_hash)
+		VALUES ($1, $2, 'x') RETURNING id`,
+		fmt.Sprintf("trigger-%s@example.org", privilegedMobile), privilegedMobile).Scan(&privilegedID)
+	require.NoError(t, err)
+	createdUserIDs = append(createdUserIDs, privilegedID)
+
+	var superuserRoleID int64
+	err = pool.QueryRow(ctx, `SELECT id FROM roles WHERE name = 'tenant_superuser' AND scope = 'tenant'`).Scan(&superuserRoleID)
+	require.NoError(t, err, "seeded roles missing from test database")
+
+	// Mobile-only user cannot become a tenant member.
+	_, err = pool.Exec(ctx, `INSERT INTO tenant_members (user_id, role_id) VALUES ($1, $2)`, createdUserIDs[0], superuserRoleID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "has no email")
+
+	// User with email can; clearing it afterwards is then rejected.
+	_, err = pool.Exec(ctx, `INSERT INTO tenant_members (user_id, role_id) VALUES ($1, $2)`, privilegedID, superuserRoleID)
+	require.NoError(t, err)
+
+	_, err = pool.Exec(ctx, `UPDATE users SET email = NULL WHERE id = $1`, privilegedID)
+	require.Error(t, err)
+
+	_, err = pool.Exec(ctx, `UPDATE users SET email = '' WHERE id = $1`, privilegedID)
+	require.Error(t, err)
+}

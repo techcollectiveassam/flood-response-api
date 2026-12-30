@@ -40,6 +40,12 @@ func TestTranslateError(t *testing.T) {
 			wantCode:   "missing_required_field",
 		},
 		{
+			name:       "check violation",
+			err:        &pgconn.PgError{Code: "23514"},
+			wantStatus: 400,
+			wantCode:   "check_violation",
+		},
+		{
 			name:       "unique violation",
 			err:        &pgconn.PgError{Code: "23505"},
 			wantStatus: 409,

@@ -8,19 +8,27 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
 )
 
 var (
-	ErrInvalidCredentials      = apperror.Unauthorized("invalid_credentials", "invalid email/mobile or password")
-	ErrEmailNotVerified        = apperror.Forbidden("email_not_verified", "email address is not verified")
-	ErrMissingIdentifier       = apperror.BadRequest("invalid_request", "email or mobile is required")
-	ErrInvalidRefreshToken     = apperror.Unauthorized("invalid_refresh_token", "invalid or expired refresh token")
-	ErrUnauthenticated         = apperror.Unauthorized("unauthenticated", "authentication required")
-	ErrTooManyConcurrentLogins = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
+	ErrInvalidCredentials             = apperror.Unauthorized("invalid_credentials", "invalid email/mobile or password")
+	ErrEmailNotVerified               = apperror.Forbidden("email_not_verified", "email address is not verified")
+	ErrMissingIdentifier              = apperror.BadRequest("invalid_request", "email or mobile is required")
+	ErrInvalidRefreshToken            = apperror.Unauthorized("invalid_refresh_token", "invalid or expired refresh token")
+	ErrUnauthenticated                = apperror.Unauthorized("unauthenticated", "authentication required")
+	ErrMissingMobile                  = apperror.BadRequest("invalid_request", "mobile is required")
+	ErrShortPassword                  = apperror.BadRequest("invalid_password", "password must be at least 12 characters")
+	ErrPasswordTooLong                = apperror.BadRequest("invalid_password", "password must be at most 1024 characters")
+	ErrInvalidMobile                  = apperror.BadRequest("invalid_mobile", "invalid mobile number")
+	ErrEmailRegistrationDisabled      = apperror.BadRequest("email_registration_disabled", "email registration is not available yet; register with mobile only")
+	ErrTooManyConcurrentRegistrations = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_registrations", "too many concurrent registration attempts")
+	ErrTooManyConcurrentLogins        = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
 )
 
 // maxConcurrentVerifications bounds simultaneous Argon2id derivations
@@ -80,8 +88,8 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 	logger := logging.FromContext(ctx)
 
 	email := strings.ToLower(strings.TrimSpace(req.Email))
-	mobile := strings.TrimSpace(req.Mobile)
-	if email == "" && mobile == "" {
+	rawMobile := strings.TrimSpace(req.Mobile)
+	if email == "" && rawMobile == "" {
 		return nil, ErrMissingIdentifier
 	}
 	if strings.TrimSpace(req.Password) == "" {
@@ -93,6 +101,11 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 	if email != "" {
 		user, err = s.repository.GetUserByEmail(ctx, email)
 	} else {
+		mobile, ok := authpkg.NormalizeMobile(rawMobile)
+		if !ok {
+			logger.Warn("login failed", "reason", "invalid_mobile_format")
+			return nil, ErrInvalidCredentials
+		}
 		user, err = s.repository.GetUserByMobile(ctx, mobile)
 	}
 	if err != nil {
@@ -289,10 +302,76 @@ func (s *Service) GetCurrentUser(ctx context.Context, userID int64) (*MeResponse
 	}
 
 	return &MeResponse{
-		Email:           user.Email,
+		Email:           database.NullableString(user.Email),
 		Mobile:          user.Mobile,
 		EmailVerifiedAt: user.EmailVerifiedAt,
 	}, nil
+}
+
+// Register creates a volunteer account by mobile number. Email is rejected
+// for now: without a verification flow an unverified email would lock the
+// account out of login and squat the address (email registration returns
+// with the verification increment). The request can never choose a role or
+// organization: every registration is a plain volunteer. No session is
+// issued here.
+func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeResponse, error) {
+	logger := logging.FromContext(ctx)
+
+	email, rawMobile := normalizeIdentifiers(req.Email, req.Mobile)
+	if rawMobile == "" {
+		logger.Warn("registration failed", "reason", "missing_mobile")
+		return nil, ErrMissingMobile
+	}
+	mobile, ok := authpkg.NormalizeMobile(rawMobile)
+	if !ok {
+		logger.Warn("registration failed", "reason", "invalid_mobile_format")
+		return nil, ErrInvalidMobile
+	}
+	if email != "" {
+		logger.Warn("registration failed", "reason", "email_not_supported")
+		return nil, ErrEmailRegistrationDisabled
+	}
+	passwordRunes := utf8.RuneCountInString(req.Password)
+	if passwordRunes < authpkg.MinPasswordLength || strings.TrimSpace(req.Password) == "" {
+		logger.Warn("registration failed", "reason", "short_password")
+		return nil, ErrShortPassword
+	}
+	if passwordRunes > authpkg.MaxPasswordLength {
+		logger.Warn("registration failed", "reason", "password_too_long")
+		return nil, ErrPasswordTooLong
+	}
+
+	// Bound Argon2id work the same way login does: an unauthenticated
+	// endpoint must not allocate unbounded hashing memory.
+	if !s.acquireVerification() {
+		logger.Warn("registration failed", "reason", "too_many_concurrent_registrations")
+		return nil, ErrTooManyConcurrentRegistrations
+	}
+	hash, err := authpkg.HashPassword(req.Password)
+	s.releaseVerification()
+	if err != nil {
+		logger.Error("register: hash password", "error", err)
+		return nil, apperror.Internal("password_hash_failed", "failed to hash password", err)
+	}
+
+	user := &User{Email: email, Mobile: mobile, PasswordHash: hash}
+	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.CreateUser(ctx, user); err != nil {
+			return err
+		}
+		return repo.CreateVolunteer(ctx, user.ID)
+	})
+	if err != nil {
+		if apperror.HTTPStatus(err) >= 500 {
+			logger.Error("register: create user", "error", err)
+		} else {
+			logger.Warn("registration failed", "error", err)
+		}
+		return nil, err
+	}
+
+	logger.Info("registration succeeded", "user_id", user.ID)
+	return &MeResponse{Email: database.NullableString(user.Email), Mobile: user.Mobile, EmailVerifiedAt: user.EmailVerifiedAt}, nil
 }
 
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {

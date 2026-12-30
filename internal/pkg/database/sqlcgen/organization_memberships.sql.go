@@ -85,7 +85,7 @@ ORDER BY u.created_at DESC, u.id DESC
 
 type ListOrganizationMembersRow struct {
 	ID               int64                        `json:"id"`
-	Email            string                       `json:"email"`
+	Email            *string                      `json:"email"`
 	IsActive         bool                         `json:"is_active"`
 	DeletedAt        pgtype.Timestamptz           `json:"deleted_at"`
 	CreatedAt        time.Time                    `json:"created_at"`

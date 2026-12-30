@@ -46,6 +46,53 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
               example:
                 status: ok
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Register a volunteer account
+      description: |
+        Public self-registration by mobile number. The mobile is normalized
+        to its 10-digit form, so `+91 98765 43210`, `9876543210`, and
+        `09876543210` are the same account. The account is always created
+        with the volunteer role only — a role or organization cannot be
+        requested. Email is not accepted yet (`email_registration_disabled`)
+        until email verification ships. No session is issued by registration.
+        Unknown request fields are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+            examples:
+              mobileOnly:
+                summary: Register with mobile only
+                value:
+                  mobile: "9876543210"
+                  password: "<password>"
+      responses:
+        "201":
+          description: Volunteer account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeData"
+        "400":
+          description: |
+            Invalid request. `invalid_request_body` for malformed JSON or
+            failed field validation (missing mobile, or a password shorter
+            than 12 / longer than 1024 characters); `invalid_mobile` when the
+            mobile is not a valid Indian mobile number;
+            `email_registration_disabled` when an email is supplied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/auth/login:
     post:
       tags: [auth]
@@ -1059,6 +1106,23 @@ components:
         password:
           type: string
           format: password
+    RegisterRequest:
+      type: object
+      required: [mobile, password]
+      description: |
+        Public volunteer registration. `mobile` (Indian mobile number,
+        normalized to 10 digits) and `password` (12–1024 characters, not all
+        whitespace) are required.
+      properties:
+        mobile:
+          type: string
+          minLength: 10
+          maxLength: 20
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 1024
     LoginToken:
       type: object
       required: [access_token, token_type, expires_in]
@@ -1084,7 +1148,7 @@ components:
       required: [email, mobile]
       properties:
         email:
-          type: string
+          type: ["string", "null"]
         mobile:
           type: string
         email_verified_at:

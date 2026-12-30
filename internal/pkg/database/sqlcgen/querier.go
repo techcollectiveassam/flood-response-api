@@ -50,7 +50,7 @@ type Querier interface {
 	GetTenant(ctx context.Context) (Tenant, error)
 	GetTenantMemberByID(ctx context.Context, id int64) (TenantMember, error)
 	GetTenantMemberByUserID(ctx context.Context, userID int64) (TenantMember, error)
-	GetUserByEmail(ctx context.Context, email string) (User, error)
+	GetUserByEmail(ctx context.Context, email *string) (User, error)
 	GetUserByID(ctx context.Context, id int64) (User, error)
 	GetUserByMobile(ctx context.Context, mobile string) (User, error)
 	GetVolunteerByUserID(ctx context.Context, userID int64) (Volunteer, error)

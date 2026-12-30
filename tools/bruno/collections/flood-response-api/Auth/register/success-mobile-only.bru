@@ -1,0 +1,40 @@
+meta {
+  name: Register - success mobile only
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/register
+  body: json
+  auth: none
+}
+
+script:pre-request {
+  const mobile = '9' + Math.floor(100000000 + Math.random() * 900000000);
+  bru.setVar('regMobile', mobile);
+}
+
+body:json {
+  {
+    "mobile": "{{regMobile}}",
+    "password": "test-password-123"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body: isJson
+  res.body.data: isJson
+  res.body.data.mobile: isString
+}
+
+tests {
+  test("mobile-only registration creates a volunteer without a session", function() {
+    const data = res.getBody().data;
+    expect(data.email).to.equal(null);
+    expect(data.email_verified_at).to.equal(null);
+    expect(data).to.not.have.property('access_token');
+    expect(data).to.not.have.property('password_hash');
+  });
+}

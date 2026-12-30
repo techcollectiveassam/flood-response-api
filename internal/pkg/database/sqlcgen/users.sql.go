@@ -24,9 +24,9 @@ RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, u
 `
 
 type CreateUserParams struct {
-	Email        string `json:"email"`
-	Mobile       string `json:"mobile"`
-	PasswordHash string `json:"password_hash"`
+	Email        *string `json:"email"`
+	Mobile       string  `json:"mobile"`
+	PasswordHash string  `json:"password_hash"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -78,7 +78,7 @@ FROM users
 WHERE email = $1
 `
 
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
+func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
 	var i User
 	err := row.Scan(
@@ -189,10 +189,10 @@ RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, u
 `
 
 type UpdateUserParams struct {
-	ID       int64  `json:"id"`
-	Email    string `json:"email"`
-	Mobile   string `json:"mobile"`
-	IsActive bool   `json:"is_active"`
+	ID       int64   `json:"id"`
+	Email    *string `json:"email"`
+	Mobile   string  `json:"mobile"`
+	IsActive bool    `json:"is_active"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {

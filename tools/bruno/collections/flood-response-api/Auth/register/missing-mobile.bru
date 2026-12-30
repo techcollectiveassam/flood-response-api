@@ -1,0 +1,33 @@
+meta {
+  name: Register - missing mobile
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/register
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "password": "test-password-123"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+}
+
+tests {
+  test("missing mobile fails validation", function() {
+    const err = res.getBody().error;
+    expect(err).to.have.property('code', 'invalid_request_body');
+    const fields = err.details.map(d => d.field);
+    expect(fields).to.include('mobile');
+  });
+}

@@ -803,7 +803,7 @@ type TenantMember struct {
 
 type User struct {
 	ID              int64              `json:"id"`
-	Email           string             `json:"email"`
+	Email           *string            `json:"email"`
 	Mobile          string             `json:"mobile"`
 	PasswordHash    string             `json:"password_hash"`
 	IsActive        bool               `json:"is_active"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,10 @@ type fakeRepository struct {
 	revokeRefreshErr    error
 	revokeUserErr       error
 	revokeUserCalls     []int64
+
+	nextUserID         int64
+	volunteersByUserID map[int64]bool
+	createUserErr      error
 }
 
 func newFakeRepository() *fakeRepository {
@@ -42,6 +47,7 @@ func newFakeRepository() *fakeRepository {
 		usersByID:           map[int64]*User{},
 		refreshTokensByHash: map[string]*RefreshToken{},
 		refreshTokensByID:   map[int64]*RefreshToken{},
+		volunteersByUserID:  map[int64]bool{},
 	}
 }
 
@@ -113,6 +119,43 @@ func (f *fakeRepository) RevokeRefreshToken(_ context.Context, id int64) error {
 	}
 	revokedAt := time.Now()
 	token.RevokedAt = &revokedAt
+	return nil
+}
+
+func (f *fakeRepository) CreateUser(_ context.Context, user *User) error {
+	if f.createUserErr != nil {
+		return f.createUserErr
+	}
+	if _, exists := f.usersByMobile[user.Mobile]; exists {
+		return apperror.Conflict("duplicate_record", "a record with the same key already exists")
+	}
+	if user.Email != "" {
+		if _, exists := f.usersByEmail[user.Email]; exists {
+			return apperror.Conflict("duplicate_record", "a record with the same key already exists")
+		}
+	}
+	for {
+		f.nextUserID++
+		if _, exists := f.usersByID[f.nextUserID]; !exists {
+			break
+		}
+	}
+	user.ID = f.nextUserID
+	user.IsActive = true // simulate DB default
+	stored := *user
+	f.usersByID[stored.ID] = &stored
+	f.usersByMobile[stored.Mobile] = &stored
+	if stored.Email != "" {
+		f.usersByEmail[stored.Email] = &stored
+	}
+	return nil
+}
+
+func (f *fakeRepository) CreateVolunteer(_ context.Context, userID int64) error {
+	if _, exists := f.usersByID[userID]; !exists {
+		return ErrUserNotFound
+	}
+	f.volunteersByUserID[userID] = true
 	return nil
 }
 
@@ -586,7 +629,8 @@ func TestGetCurrentUserSuccess(t *testing.T) {
 
 	me, err := service.GetCurrentUser(context.Background(), user.ID)
 	require.NoError(t, err)
-	assert.Equal(t, user.Email, me.Email)
+	require.NotNil(t, me.Email)
+	assert.Equal(t, user.Email, *me.Email)
 	assert.Equal(t, user.Mobile, me.Mobile)
 	assert.Equal(t, user.EmailVerifiedAt, me.EmailVerifiedAt)
 }
@@ -629,5 +673,106 @@ func TestGetCurrentUserPropagatesRepositoryError(t *testing.T) {
 	_, err := service.GetCurrentUser(context.Background(), 42)
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, ErrUnauthenticated))
+	assert.Equal(t, 500, apperror.HTTPStatus(err))
+}
+
+const testRegistrationPassword = "test-password-123"
+
+func TestRegisterMobileOnlyCreatesVolunteerWithoutEmail(t *testing.T) {
+	repo := newFakeRepository()
+	service, _ := newTestService(repo)
+
+	resp, err := service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: testRegistrationPassword})
+	require.NoError(t, err)
+	assert.Nil(t, resp.Email)
+	assert.Equal(t, "9876543210", resp.Mobile)
+	assert.Nil(t, resp.EmailVerifiedAt)
+
+	require.Len(t, repo.usersByID, 1)
+	stored := repo.usersByID[1]
+	assert.True(t, stored.IsActive)
+	assert.NotEqual(t, testRegistrationPassword, stored.PasswordHash)
+	assert.True(t, authpkg.VerifyPassword(stored.PasswordHash, testRegistrationPassword))
+	assert.True(t, repo.volunteersByUserID[stored.ID])
+}
+
+func TestRegisterRejectsEmailUntilVerificationShips(t *testing.T) {
+	repo := newFakeRepository()
+	service, _ := newTestService(repo)
+
+	_, err := service.Register(context.Background(), RegisterRequest{Email: "new@example.org", Mobile: "9876543210", Password: testRegistrationPassword})
+	require.ErrorIs(t, err, ErrEmailRegistrationDisabled)
+	assert.Equal(t, 400, apperror.HTTPStatus(err))
+	assert.Empty(t, repo.usersByID)
+}
+
+func TestRegisterNormalizesFormattedMobile(t *testing.T) {
+	repo := newFakeRepository()
+	service, _ := newTestService(repo)
+
+	resp, err := service.Register(context.Background(), RegisterRequest{Mobile: "+91 98765-43210", Password: testRegistrationPassword})
+	require.NoError(t, err)
+	assert.Equal(t, "9876543210", resp.Mobile)
+	assert.Contains(t, repo.usersByMobile, "9876543210")
+}
+
+func TestRegisterRejectsInvalidMobileFormats(t *testing.T) {
+	service, _ := newTestService(newFakeRepository())
+
+	for _, mobile := range []string{"abc-def", "12345", "1234567890", "987654321"} {
+		_, err := service.Register(context.Background(), RegisterRequest{Mobile: mobile, Password: testRegistrationPassword})
+		assert.ErrorIs(t, err, ErrInvalidMobile, "mobile %q", mobile)
+	}
+}
+
+func TestRegisterRejectsWhitespaceAndTooLongPasswords(t *testing.T) {
+	service, _ := newTestService(newFakeRepository())
+
+	_, err := service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: strings.Repeat(" ", 12)})
+	require.ErrorIs(t, err, ErrShortPassword)
+
+	_, err = service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: strings.Repeat("a", 1025)})
+	require.ErrorIs(t, err, ErrPasswordTooLong)
+}
+
+func TestLoginWithFormattedMobile(t *testing.T) {
+	service, _ := newTestService(repoWith(newTestUser(t, nil)))
+
+	resp, err := service.Login(context.Background(), LoginRequest{Mobile: "+91 98765-43210", Password: testPassword})
+	require.NoError(t, err)
+	assert.NotEmpty(t, resp.AccessToken)
+}
+
+func TestRegisterRejectsMissingMobileAndShortPassword(t *testing.T) {
+	service, _ := newTestService(newFakeRepository())
+
+	_, err := service.Register(context.Background(), RegisterRequest{Password: testRegistrationPassword})
+	require.ErrorIs(t, err, ErrMissingMobile)
+
+	_, err = service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: "short"})
+	require.ErrorIs(t, err, ErrShortPassword)
+}
+
+func TestRegisterDuplicateMobileConflict(t *testing.T) {
+	repo := newFakeRepository()
+	service, _ := newTestService(repo)
+
+	_, err := service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	_, err = service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: testRegistrationPassword})
+	require.Error(t, err)
+	assert.Equal(t, http.StatusConflict, apperror.HTTPStatus(err))
+	assert.Equal(t, "duplicate_record", apperror.Code(err))
+	assert.Len(t, repo.usersByID, 1)
+}
+
+func TestRegisterPropagatesCreateError(t *testing.T) {
+	repo := newFakeRepository()
+	repo.createUserErr = errors.New("db down")
+	service, _ := newTestService(repo)
+
+	_, err := service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: testRegistrationPassword})
+	require.Error(t, err)
 	assert.Equal(t, 500, apperror.HTTPStatus(err))
 }

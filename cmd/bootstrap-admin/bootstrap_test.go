@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database/sqlcgen"
 )
 
@@ -62,7 +63,8 @@ func (f *fakeQuerier) UpdateUserEmailVerifiedAt(_ context.Context, id int64) (sq
 	}
 	f.markCalled = true
 	f.markedUserID = id
-	return sqlcgen.User{ID: id, Email: "admin@example.org"}, nil
+	verifiedEmail := "admin@example.org"
+	return sqlcgen.User{ID: id, Email: &verifiedEmail}, nil
 }
 
 func (f *fakeQuerier) CreateTenantMember(_ context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error) {
@@ -96,7 +98,7 @@ func TestBootstrapCreatesSuperuser(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(99), user.ID)
-	assert.Equal(t, "admin@example.org", fake.userParams.Email)
+	assert.Equal(t, "admin@example.org", database.TextValue(fake.userParams.Email))
 	assert.Equal(t, "9876543210", fake.userParams.Mobile)
 	assert.NotEqual(t, "s3cret-password", fake.userParams.PasswordHash)
 	assert.True(t, auth.VerifyPassword(fake.userParams.PasswordHash, "s3cret-password"))
@@ -145,7 +147,7 @@ func TestBootstrapNormalizesEmailAndMobile(t *testing.T) {
 
 	_, err := bootstrap(context.Background(), fake, "  Admin@Example.ORG ", " 9876543210 ", "s3cret-password", testTenantMeta)
 	require.NoError(t, err)
-	assert.Equal(t, "admin@example.org", fake.userParams.Email)
+	assert.Equal(t, "admin@example.org", database.TextValue(fake.userParams.Email))
 	assert.Equal(t, "9876543210", fake.userParams.Mobile)
 }
 
