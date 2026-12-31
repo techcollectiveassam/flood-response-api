@@ -77,6 +77,7 @@ type Querier interface {
 	ListUserPermissionNames(ctx context.Context, userID int64) ([]string, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	ListVolunteers(ctx context.Context) ([]Volunteer, error)
+	MarkUserVerified(ctx context.Context, arg MarkUserVerifiedParams) (User, error)
 	RemoveOrganizationMembership(ctx context.Context, arg RemoveOrganizationMembershipParams) error
 	RemovePermissionFromRole(ctx context.Context, arg RemovePermissionFromRoleParams) error
 	RevokeRefreshToken(ctx context.Context, id int64) (RefreshToken, error)
@@ -89,7 +90,6 @@ type Querier interface {
 	UpdateOrganizationMembershipStatus(ctx context.Context, arg UpdateOrganizationMembershipStatusParams) (OrganizationMembership, error)
 	UpdateTenantMemberRole(ctx context.Context, arg UpdateTenantMemberRoleParams) (TenantMember, error)
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
-	UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (User, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) (User, error)
 	UpdateVolunteerVerificationStatus(ctx context.Context, arg UpdateVolunteerVerificationStatusParams) (Volunteer, error)
 	UseEmailVerificationToken(ctx context.Context, arg UseEmailVerificationTokenParams) (EmailVerificationToken, error)

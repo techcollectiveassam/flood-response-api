@@ -35,8 +35,8 @@ func TestRefreshConcurrentRotationPostgres(t *testing.T) {
 	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%1_000_000_000)
 	var userID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO users (email, mobile, password_hash, email_verified_at)
-		VALUES ($1, $2, 'x', now()) RETURNING id`,
+		INSERT INTO users (email, mobile, password_hash, verified_at, verified_via)
+		VALUES ($1, $2, 'x', now(), 'bootstrap') RETURNING id`,
 		"race-"+mobile+"@example.org", mobile).Scan(&userID)
 	require.NoError(t, err)
 	t.Cleanup(func() {

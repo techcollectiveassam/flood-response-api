@@ -106,13 +106,26 @@ func TestRegisterPostgres(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "has no email")
 
-	// User with email can; clearing it afterwards is then rejected.
+	// An email alone is not enough: unverified accounts are rejected too.
+	_, err = pool.Exec(ctx, `INSERT INTO tenant_members (user_id, role_id) VALUES ($1, $2)`, privilegedID, superuserRoleID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not verified")
+
+	// Once verified (via any method), membership succeeds. A manual stamp
+	// must name the voucher (human_only check), and never oneself.
+	_, err = pool.Exec(ctx, `UPDATE users SET verified_at = now(), verified_via = 'manual', verified_by = $2 WHERE id = $1`, privilegedID, createdUserIDs[0])
+	require.NoError(t, err)
+
 	_, err = pool.Exec(ctx, `INSERT INTO tenant_members (user_id, role_id) VALUES ($1, $2)`, privilegedID, superuserRoleID)
 	require.NoError(t, err)
 
+	// Clearing email or verification afterwards is rejected.
 	_, err = pool.Exec(ctx, `UPDATE users SET email = NULL WHERE id = $1`, privilegedID)
 	require.Error(t, err)
 
 	_, err = pool.Exec(ctx, `UPDATE users SET email = '' WHERE id = $1`, privilegedID)
+	require.Error(t, err)
+
+	_, err = pool.Exec(ctx, `UPDATE users SET verified_at = NULL, verified_via = NULL WHERE id = $1`, privilegedID)
 	require.Error(t, err)
 }

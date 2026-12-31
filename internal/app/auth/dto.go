@@ -60,7 +60,8 @@ type LoginResponse struct {
 // MeResponse is the current-user payload. It deliberately has no password
 // hash or other auth internals.
 type MeResponse struct {
-	Email           *string    `json:"email"`
-	Mobile          string     `json:"mobile"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	Email       *string    `json:"email"`
+	Mobile      string     `json:"mobile"`
+	VerifiedAt  *time.Time `json:"verified_at"`
+	VerifiedVia *string    `json:"verified_via"`
 }

@@ -102,9 +102,10 @@ paths:
         Authenticates with email or mobile plus password and returns a
         short-lived access token. Unknown accounts, wrong passwords, and
         deactivated accounts all fail with the same `invalid_credentials`
-        error. Accounts whose email is not verified are rejected with
-        `email_not_verified` (the bootstrap-created tenant superuser's email
-        is marked verified at creation). On success, a rotating refresh token
+        error. An account with an email must be verified (by any method) before
+        login; unverified email accounts are rejected with
+        `email_not_verified` (the bootstrap superuser is verified at creation).
+        On success, a rotating refresh token
         is also set in an httpOnly `refresh_token` cookie scoped to
         `/api/v1/auth`.
       requestBody:
@@ -1151,9 +1152,12 @@ components:
           type: ["string", "null"]
         mobile:
           type: string
-        email_verified_at:
+        verified_at:
           type: ["string", "null"]
           format: date-time
+        verified_via:
+          type: ["string", "null"]
+          description: Verification method (`email`, `mobile`, `invite`, `manual`, `bootstrap`); null when unverified
       additionalProperties: false
     MeData:
       type: object

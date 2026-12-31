@@ -151,7 +151,12 @@ func (r *PostgresRepository) CreateUser(ctx context.Context, user *User) error {
 	}
 	user.ID = row.ID
 	user.IsActive = row.IsActive
-	user.EmailVerifiedAt = database.FromTimestamptz(row.EmailVerifiedAt)
+	user.VerifiedAt = database.FromTimestamptz(row.VerifiedAt)
+	if row.VerifiedVia != nil {
+		via := string(*row.VerifiedVia)
+		user.VerifiedVia = &via
+	}
+	user.VerifiedBy = row.VerifiedBy
 	return nil
 }
 
@@ -173,6 +178,11 @@ func userFromRow(row sqlcgen.User) *User {
 		IsActive:     row.IsActive,
 	}
 	user.DeletedAt = database.FromTimestamptz(row.DeletedAt)
-	user.EmailVerifiedAt = database.FromTimestamptz(row.EmailVerifiedAt)
+	user.VerifiedAt = database.FromTimestamptz(row.VerifiedAt)
+	if row.VerifiedVia != nil {
+		via := string(*row.VerifiedVia)
+		user.VerifiedVia = &via
+	}
+	user.VerifiedBy = row.VerifiedBy
 	return user
 }

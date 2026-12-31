@@ -29,7 +29,7 @@ type querier interface {
 	ExistsTenantSuperuser(ctx context.Context) (bool, error)
 	GetRoleByNameAndScope(ctx context.Context, arg sqlcgen.GetRoleByNameAndScopeParams) (sqlcgen.Role, error)
 	CreateUser(ctx context.Context, arg sqlcgen.CreateUserParams) (sqlcgen.User, error)
-	UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (sqlcgen.User, error)
+	MarkUserVerified(ctx context.Context, arg sqlcgen.MarkUserVerifiedParams) (sqlcgen.User, error)
 	CreateTenantMember(ctx context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error)
 	CreateTenant(ctx context.Context, arg sqlcgen.CreateTenantParams) (sqlcgen.Tenant, error)
 }
@@ -86,9 +86,10 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 		return sqlcgen.User{}, fmt.Errorf("create user: %w", err)
 	}
 
-	user, err = q.UpdateUserEmailVerifiedAt(ctx, user.ID)
+	verifiedVia := sqlcgen.UserVerifiedViaBootstrap
+	user, err = q.MarkUserVerified(ctx, sqlcgen.MarkUserVerifiedParams{ID: user.ID, VerifiedVia: &verifiedVia})
 	if err != nil {
-		return sqlcgen.User{}, fmt.Errorf("mark superuser email verified: %w", err)
+		return sqlcgen.User{}, fmt.Errorf("mark superuser verified: %w", err)
 	}
 
 	if _, err := q.CreateTenantMember(ctx, sqlcgen.CreateTenantMemberParams{

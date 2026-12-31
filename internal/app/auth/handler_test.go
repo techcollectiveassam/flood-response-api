@@ -164,7 +164,7 @@ func TestLoginHandlerRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestLoginHandlerRejectsUnverifiedEmail(t *testing.T) {
-	user := newTestUser(t, func(u *User) { u.EmailVerifiedAt = nil })
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
 	router := newTestRouter(repoWith(user))
 
 	rec := postLogin(router, `{"email":"admin@example.org","password":"correct-password"}`)
@@ -328,7 +328,7 @@ func TestGetCurrentUserHandlerSuccess(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"email":"admin@example.org"`)
 	assert.Contains(t, rec.Body.String(), `"mobile":"9876543210"`)
-	assert.Contains(t, rec.Body.String(), `"email_verified_at":`)
+	assert.Contains(t, rec.Body.String(), `"verified_at":`)
 	assert.NotContains(t, rec.Body.String(), `"id":`)
 	assert.NotContains(t, rec.Body.String(), "password_hash")
 	assert.NotContains(t, rec.Body.String(), user.PasswordHash)
@@ -370,7 +370,7 @@ func TestRegisterHandlerSuccessMobileOnly(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"mobile":"9876543210"`)
 	assert.Contains(t, rec.Body.String(), `"email":null`)
-	assert.Contains(t, rec.Body.String(), `"email_verified_at":null`)
+	assert.Contains(t, rec.Body.String(), `"verified_at":null`)
 	assert.NotContains(t, rec.Body.String(), "access_token")
 	assert.NotContains(t, rec.Body.String(), "password_hash")
 	assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))

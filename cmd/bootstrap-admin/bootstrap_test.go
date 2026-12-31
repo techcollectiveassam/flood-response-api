@@ -57,14 +57,14 @@ func (f *fakeQuerier) CreateUser(_ context.Context, arg sqlcgen.CreateUserParams
 	return sqlcgen.User{ID: 99, Email: arg.Email, Mobile: arg.Mobile, PasswordHash: arg.PasswordHash}, nil
 }
 
-func (f *fakeQuerier) UpdateUserEmailVerifiedAt(_ context.Context, id int64) (sqlcgen.User, error) {
+func (f *fakeQuerier) MarkUserVerified(_ context.Context, arg sqlcgen.MarkUserVerifiedParams) (sqlcgen.User, error) {
 	if f.markErr != nil {
 		return sqlcgen.User{}, f.markErr
 	}
 	f.markCalled = true
-	f.markedUserID = id
+	f.markedUserID = arg.ID
 	verifiedEmail := "admin@example.org"
-	return sqlcgen.User{ID: id, Email: &verifiedEmail}, nil
+	return sqlcgen.User{ID: arg.ID, Email: &verifiedEmail}, nil
 }
 
 func (f *fakeQuerier) CreateTenantMember(_ context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error) {
@@ -206,7 +206,7 @@ func TestBootstrapPropagatesQuerierErrors(t *testing.T) {
 	fake, email, mobile, password = ok()
 	fake.markErr = errors.New("update failed")
 	_, err = bootstrap(context.Background(), fake, email, mobile, password, testTenantMeta)
-	require.ErrorContains(t, err, "mark superuser email verified")
+	require.ErrorContains(t, err, "mark superuser verified")
 	assert.False(t, fake.memberCalled)
 }
 

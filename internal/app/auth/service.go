@@ -141,7 +141,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (*LoginResponse, 
 		logger.Warn("login failed", "reason", "invalid_credentials")
 		return nil, ErrInvalidCredentials
 	}
-	if user.Email != "" && user.EmailVerifiedAt == nil {
+	if user.Email != "" && user.VerifiedAt == nil {
 		logger.Warn("login failed", "reason", "email_not_verified")
 		return nil, ErrEmailNotVerified
 	}
@@ -198,7 +198,7 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse,
 		logger.Error("refresh: lookup user", "error", err)
 		return nil, err
 	}
-	if !user.IsActive || user.DeletedAt != nil || (user.Email != "" && user.EmailVerifiedAt == nil) {
+	if !user.IsActive || user.DeletedAt != nil || (user.Email != "" && user.VerifiedAt == nil) {
 		logger.Warn("refresh failed", "reason", "inactive_or_unverified_user", "user_id", user.ID)
 		// Revoke the presented token so it cannot revive if the account is
 		// later reactivated or verified. Best-effort: still reject.
@@ -302,9 +302,10 @@ func (s *Service) GetCurrentUser(ctx context.Context, userID int64) (*MeResponse
 	}
 
 	return &MeResponse{
-		Email:           database.NullableString(user.Email),
-		Mobile:          user.Mobile,
-		EmailVerifiedAt: user.EmailVerifiedAt,
+		Email:       database.NullableString(user.Email),
+		Mobile:      user.Mobile,
+		VerifiedAt:  user.VerifiedAt,
+		VerifiedVia: user.VerifiedVia,
 	}, nil
 }
 
@@ -371,7 +372,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 	}
 
 	logger.Info("registration succeeded", "user_id", user.ID)
-	return &MeResponse{Email: database.NullableString(user.Email), Mobile: user.Mobile, EmailVerifiedAt: user.EmailVerifiedAt}, nil
+	return &MeResponse{Email: database.NullableString(user.Email), Mobile: user.Mobile, VerifiedAt: user.VerifiedAt, VerifiedVia: user.VerifiedVia}, nil
 }
 
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {

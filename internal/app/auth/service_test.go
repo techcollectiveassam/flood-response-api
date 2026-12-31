@@ -179,12 +179,12 @@ func newTestUser(t *testing.T, mutate func(*User)) *User {
 	require.NoError(t, err)
 	verifiedAt := time.Now()
 	user := &User{
-		ID:              42,
-		Email:           "admin@example.org",
-		Mobile:          "9876543210",
-		PasswordHash:    hash,
-		IsActive:        true,
-		EmailVerifiedAt: &verifiedAt,
+		ID:           42,
+		Email:        "admin@example.org",
+		Mobile:       "9876543210",
+		PasswordHash: hash,
+		IsActive:     true,
+		VerifiedAt:   &verifiedAt,
 	}
 	if mutate != nil {
 		mutate(user)
@@ -277,7 +277,7 @@ func TestLoginEmailPrecedenceOverMobile(t *testing.T) {
 }
 
 func TestLoginRejectsUnverifiedMobile(t *testing.T) {
-	user := newTestUser(t, func(u *User) { u.EmailVerifiedAt = nil })
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
 	service, _ := newTestService(repoWith(user))
 
 	_, err := service.Login(context.Background(), LoginRequest{Mobile: user.Mobile, Password: testPassword})
@@ -287,7 +287,7 @@ func TestLoginRejectsUnverifiedMobile(t *testing.T) {
 func TestLoginInactiveUnverifiedReturnsInvalidCredentials(t *testing.T) {
 	user := newTestUser(t, func(u *User) {
 		u.IsActive = false
-		u.EmailVerifiedAt = nil
+		u.VerifiedAt = nil
 	})
 	service, _ := newTestService(repoWith(user))
 
@@ -296,7 +296,7 @@ func TestLoginInactiveUnverifiedReturnsInvalidCredentials(t *testing.T) {
 }
 
 func TestLoginRejectsUnverifiedEmail(t *testing.T) {
-	user := newTestUser(t, func(u *User) { u.EmailVerifiedAt = nil })
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
 	service, _ := newTestService(repoWith(user))
 
 	_, err := service.Login(context.Background(), LoginRequest{Email: user.Email, Password: testPassword})
@@ -466,7 +466,7 @@ func TestRefreshRejectsMissingUserInactiveDeletedOrUnverified(t *testing.T) {
 		{name: "missing user"},
 		{name: "inactive", mutate: func(u *User) { u.IsActive = false }},
 		{name: "deleted", mutate: func(u *User) { u.DeletedAt = &now }},
-		{name: "unverified email", mutate: func(u *User) { u.EmailVerifiedAt = nil }},
+		{name: "unverified email", mutate: func(u *User) { u.VerifiedAt = nil }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -632,7 +632,7 @@ func TestGetCurrentUserSuccess(t *testing.T) {
 	require.NotNil(t, me.Email)
 	assert.Equal(t, user.Email, *me.Email)
 	assert.Equal(t, user.Mobile, me.Mobile)
-	assert.Equal(t, user.EmailVerifiedAt, me.EmailVerifiedAt)
+	assert.Equal(t, user.VerifiedAt, me.VerifiedAt)
 }
 
 func TestGetCurrentUserRejectsMissingInactiveOrDeleted(t *testing.T) {
@@ -686,7 +686,7 @@ func TestRegisterMobileOnlyCreatesVolunteerWithoutEmail(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, resp.Email)
 	assert.Equal(t, "9876543210", resp.Mobile)
-	assert.Nil(t, resp.EmailVerifiedAt)
+	assert.Nil(t, resp.VerifiedAt)
 
 	require.Len(t, repo.usersByID, 1)
 	stored := repo.usersByID[1]
