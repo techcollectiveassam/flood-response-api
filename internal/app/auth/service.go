@@ -310,11 +310,11 @@ func (s *Service) GetCurrentUser(ctx context.Context, userID int64) (*MeResponse
 }
 
 // Register creates a volunteer account by mobile number. Email is rejected
-// for now: without a verification flow an unverified email would lock the
-// account out of login and squat the address (email registration returns
-// with the verification increment). The request can never choose a role or
-// organization: every registration is a plain volunteer. No session is
-// issued here.
+// for now: SMTP sending is configured, but without verification endpoints an
+// unverified email would lock the account out and squat the address (email
+// registration returns with the verification increment). The request can
+// never choose a role or organization:
+// every registration is a plain volunteer. No session is issued here.
 func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeResponse, error) {
 	logger := logging.FromContext(ctx)
 

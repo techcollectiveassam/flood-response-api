@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -28,6 +29,17 @@ type AuthConfig struct {
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	SecureCookies   bool
+	// PublicURL is the frontend base URL used to build email links
+	// (e.g. https://app.example.org).
+	PublicURL string
+	// SMTP settings for account email (e.g. verification links). Empty
+	// SMTPHost means no SMTP server is configured and the auth module
+	// falls back to logging links instead of sending them.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword string
+	SMTPFrom     string
 }
 
 type SosConfig struct {
@@ -120,11 +132,47 @@ func loadAuthConfig() (AuthConfig, error) {
 	if refreshTTL < time.Second {
 		return AuthConfig{}, fmt.Errorf("REFRESH_TOKEN_TTL must be at least 1s")
 	}
+	smtpPort, err := intValue("SMTP_PORT", 587, 1)
+	if err != nil {
+		return AuthConfig{}, err
+	}
+	if smtpPort > 65535 {
+		return AuthConfig{}, fmt.Errorf("SMTP_PORT must be at most 65535")
+	}
+
+	publicURL := strings.TrimRight(strings.TrimSpace(valueOrDefault("PUBLIC_URL", "http://localhost:3000")), "/")
+	if parsed, parseErr := url.Parse(publicURL); parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return AuthConfig{}, fmt.Errorf("PUBLIC_URL must be a valid http(s) URL")
+	}
+
+	environment := valueOrDefault("APP_ENV", "development")
+	smtpHost := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	smtpFrom := strings.TrimSpace(os.Getenv("SMTP_FROM"))
+	if environment != "development" {
+		// Without SMTP the log mailer would leak verification links into
+		// logs; fail loud instead.
+		if smtpHost == "" {
+			return AuthConfig{}, fmt.Errorf("SMTP_HOST is required outside development")
+		}
+		if smtpFrom == "" {
+			return AuthConfig{}, fmt.Errorf("SMTP_FROM is required outside development")
+		}
+	}
+	if smtpFrom == "" {
+		smtpFrom = "no-reply@flood-response-api"
+	}
+
 	return AuthConfig{
 		JWTSecret:       secret,
 		AccessTokenTTL:  ttl,
 		RefreshTokenTTL: refreshTTL,
-		SecureCookies:   valueOrDefault("APP_ENV", "development") != "development",
+		SecureCookies:   environment != "development",
+		PublicURL:       publicURL,
+		SMTPHost:        smtpHost,
+		SMTPPort:        smtpPort,
+		SMTPUsername:    strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		SMTPPassword:    os.Getenv("SMTP_PASSWORD"),
+		SMTPFrom:        smtpFrom,
 	}, nil
 }
 

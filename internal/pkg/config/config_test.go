@@ -177,6 +177,10 @@ func TestLoadUsesAuthDefaults(t *testing.T) {
 	t.Setenv("APP_ENV", "")
 	t.Setenv("ACCESS_TOKEN_TTL", "")
 	t.Setenv("REFRESH_TOKEN_TTL", "")
+	t.Setenv("PUBLIC_URL", "")
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_PORT", "")
+	t.Setenv("SMTP_FROM", "")
 
 	configuration, err := Load()
 	if err != nil {
@@ -193,6 +197,15 @@ func TestLoadUsesAuthDefaults(t *testing.T) {
 	}
 	if configuration.Auth.SecureCookies {
 		t.Error("Auth.SecureCookies = true, want false in development")
+	}
+	if configuration.Auth.PublicURL != "http://localhost:3000" {
+		t.Errorf("Auth.PublicURL = %q, want http://localhost:3000", configuration.Auth.PublicURL)
+	}
+	if configuration.Auth.SMTPHost != "" || configuration.Auth.SMTPPort != 587 {
+		t.Errorf("Auth.SMTP = %q/%d, want empty host and port 587 by default", configuration.Auth.SMTPHost, configuration.Auth.SMTPPort)
+	}
+	if configuration.Auth.SMTPFrom != "no-reply@flood-response-api" {
+		t.Errorf("Auth.SMTPFrom = %q, want local default", configuration.Auth.SMTPFrom)
 	}
 }
 
@@ -213,6 +226,12 @@ func TestLoadReadsRefreshTokenTTLAndSecureCookies(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("REFRESH_TOKEN_TTL", "48h")
+	t.Setenv("PUBLIC_URL", "https://app.example.org/")
+	t.Setenv("SMTP_HOST", "smtp.example.org")
+	t.Setenv("SMTP_PORT", "2525")
+	t.Setenv("SMTP_USERNAME", "mailer")
+	t.Setenv("SMTP_PASSWORD", "s3cret")
+	t.Setenv("SMTP_FROM", " flood@example.org ")
 
 	configuration, err := Load()
 	if err != nil {
@@ -223,6 +242,27 @@ func TestLoadReadsRefreshTokenTTLAndSecureCookies(t *testing.T) {
 	}
 	if !configuration.Auth.SecureCookies {
 		t.Error("Auth.SecureCookies = false, want true outside development")
+	}
+	if configuration.Auth.PublicURL != "https://app.example.org" {
+		t.Errorf("Auth.PublicURL = %q, want https://app.example.org (trailing slash trimmed)", configuration.Auth.PublicURL)
+	}
+	if configuration.Auth.SMTPHost != "smtp.example.org" || configuration.Auth.SMTPPort != 2525 || configuration.Auth.SMTPUsername != "mailer" || configuration.Auth.SMTPPassword != "s3cret" || configuration.Auth.SMTPFrom != "flood@example.org" {
+		t.Errorf("Auth.SMTP = %q/%d/%q/%q/%q, want smtp.example.org/2525/mailer/s3cret/flood@example.org (from trimmed)", configuration.Auth.SMTPHost, configuration.Auth.SMTPPort, configuration.Auth.SMTPUsername, configuration.Auth.SMTPPassword, configuration.Auth.SMTPFrom)
+	}
+}
+
+func TestLoadRejectsInvalidSMTPPort(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+
+	for _, port := range []string{"0", "not-a-port", "70000"} {
+		t.Setenv("SMTP_PORT", port)
+		_, err := Load()
+		if err == nil {
+			t.Fatalf("Load() with SMTP_PORT=%q error = nil, want an error", port)
+		}
+		if !strings.Contains(err.Error(), "SMTP_PORT") {
+			t.Errorf("Load() error = %q, want it to mention SMTP_PORT", err)
+		}
 	}
 }
 
@@ -267,6 +307,35 @@ func TestLoadRejectsInvalidAccessTokenTTL(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "ACCESS_TOKEN_TTL") {
 			t.Errorf("Load() error = %q, want it to mention ACCESS_TOKEN_TTL", err)
+		}
+	}
+}
+
+func TestLoadRejectsMissingSMTPOutsideDevelopment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("APP_ENV", "production")
+
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_FROM", "flood@example.org")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_HOST") {
+		t.Fatalf("Load() without SMTP_HOST in production error = %v, want SMTP_HOST error", err)
+	}
+
+	t.Setenv("SMTP_HOST", "smtp.example.org")
+	t.Setenv("SMTP_FROM", "  ")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_FROM") {
+		t.Fatalf("Load() without SMTP_FROM in production error = %v, want SMTP_FROM error", err)
+	}
+}
+
+func TestLoadRejectsInvalidPublicURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+
+	for _, raw := range []string{"not a url", "ftp://example.org", "://missing-scheme"} {
+		t.Setenv("PUBLIC_URL", raw)
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "PUBLIC_URL") {
+			t.Fatalf("Load() with PUBLIC_URL=%q error = %v, want PUBLIC_URL error", raw, err)
 		}
 	}
 }
