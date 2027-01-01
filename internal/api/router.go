@@ -37,7 +37,9 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 	})
 
 	v1 := router.Group("/api/v1")
-	features.Auth.RegisterRoutes(v1)
+	authGroup := v1.Group("")
+	authGroup.Use(middleware.SessionOriginMiddleware(allowedOrigins))
+	features.Auth.RegisterRoutes(authGroup)
 	features.AffectedArea.RegisterRoutes(v1)
 	features.CommandCenter.RegisterRoutes(v1)
 	features.Disaster.RegisterRoutes(v1)

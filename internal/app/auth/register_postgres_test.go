@@ -148,3 +148,79 @@ func TestRegisterPostgres(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires an email and a verified account")
 }
+
+func TestPrivilegedMembershipConcurrencyPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	var superuserRoleID int64
+	err = pool.QueryRow(ctx, `SELECT id FROM roles WHERE name = 'tenant_superuser' AND scope = 'tenant'`).Scan(&superuserRoleID)
+	require.NoError(t, err, "seeded roles missing from test database")
+
+	base := time.Now().UnixNano() % 900_000_000
+	cases := []struct {
+		name      string
+		updateSQL string
+	}{
+		{
+			name:      "clear email",
+			updateSQL: `UPDATE users SET email = NULL WHERE id = $1`,
+		},
+		{
+			name:      "clear verification",
+			updateSQL: `UPDATE users SET verified_at = NULL, verified_via = NULL, verified_by = NULL WHERE id = $1`,
+		},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mobile := fmt.Sprintf("9%09d", base+int64(i))
+			var userID int64
+			err := pool.QueryRow(ctx, `
+				INSERT INTO users (email, mobile, password_hash, verified_at, verified_via)
+				VALUES ($1, $2, 'x', now(), 'bootstrap') RETURNING id`,
+				fmt.Sprintf("race-trigger-%s@example.org", mobile), mobile).Scan(&userID)
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, _ = pool.Exec(context.Background(), `DELETE FROM tenant_members WHERE user_id = $1`, userID)
+				_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+			})
+
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer tx.Rollback(context.Background())
+
+			_, err = tx.Exec(ctx, `INSERT INTO tenant_members (user_id, role_id) VALUES ($1, $2)`, userID, superuserRoleID)
+			require.NoError(t, err)
+
+			done := make(chan error, 1)
+			updateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			go func() {
+				_, err := pool.Exec(updateCtx, tc.updateSQL, userID)
+				done <- err
+			}()
+
+			select {
+			case err := <-done:
+				t.Fatalf("privileged-field update completed before membership transaction committed: %v", err)
+			case <-time.After(150 * time.Millisecond):
+			}
+
+			require.NoError(t, tx.Commit(ctx))
+			select {
+			case err := <-done:
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "requires an email and a verified account")
+			case <-time.After(5 * time.Second):
+				t.Fatal("privileged-field update did not complete after membership commit")
+			}
+		})
+	}
+}

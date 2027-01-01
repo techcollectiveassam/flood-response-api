@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Refuse to run the Bruno suite when the app's effective configuration is
-# production. The app ignores the host shell and loads the mounted .env via
-# godotenv, so treat .env as authoritative and also reject a production override.
-FILE_APP_ENV=""
-if [ -f .env ]; then
-  FILE_APP_ENV=$(grep -E '^APP_ENV=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
-fi
-if [ "${FILE_APP_ENV:-development}" = "production" ] || [ "${APP_ENV:-}" = "production" ]; then
+E2E_PROJECT="${E2E_PROJECT:-flood-e2e}"
+COMPOSE="docker compose -p ${E2E_PROJECT} -f docker-compose.yml -f docker-compose.e2e.yml"
+
+# Refuse to run the Bruno suite when the app's effective Compose configuration
+# is production (handles shell overrides and quoted .env values identically to
+# the app container).
+EFFECTIVE_APP_ENV="$(${COMPOSE} config --format json | grep -oE '"APP_ENV"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed -E 's/.*"([^"]*)"$/\1/')"
+if [ "$EFFECTIVE_APP_ENV" = "production" ]; then
   echo "error: refusing to run e2e with APP_ENV=production" >&2
   exit 1
 fi
-
-E2E_PROJECT="${E2E_PROJECT:-flood-e2e}"
-COMPOSE="docker compose -p ${E2E_PROJECT} -f docker-compose.yml -f docker-compose.e2e.yml"
 
 mkdir -p test-results
 

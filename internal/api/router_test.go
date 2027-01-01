@@ -137,6 +137,44 @@ func TestCORSBlocksAllOriginsWhenNoneConfigured(t *testing.T) {
 	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
 }
 
+func TestSessionOriginRejectsUntrustedSameSiteOriginWithoutCORS(t *testing.T) {
+	router := newTestRouter(t)
+
+	req := httptest.NewRequest(http.MethodPost, "https://api.example.org/api/v1/auth/refresh", nil)
+	req.Header.Set("Origin", "https://evil.example.org")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), `"code":"invalid_origin"`)
+}
+
+func TestSessionOriginAllowsSameOriginAndMissingOrigin(t *testing.T) {
+	router := newTestRouter(t)
+
+	for _, tc := range []struct {
+		name   string
+		origin string
+	}{
+		{name: "same origin", origin: "https://api.example.org"},
+		{name: "no origin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://api.example.org/api/v1/auth/refresh", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			w := httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), `"code":"invalid_refresh_token"`)
+		})
+	}
+}
+
 func TestRouterRegistersAPIRoutes(t *testing.T) {
 	router := newTestRouter(t)
 
