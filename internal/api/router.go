@@ -18,10 +18,11 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 	router.Use(middleware.LoggingMiddleware(logger))
 	if len(allowedOrigins) > 0 {
 		router.Use(cors.New(cors.Config{
-			AllowOrigins:  allowedOrigins,
-			AllowMethods:  []string{http.MethodGet, http.MethodPost, http.MethodOptions},
-			AllowHeaders:  []string{"Content-Type", "If-None-Match", "Authorization"},
-			ExposeHeaders: []string{"ETag"},
+			AllowOrigins:     allowedOrigins,
+			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+			AllowHeaders:     []string{"Content-Type", "If-None-Match", "Authorization"},
+			ExposeHeaders:    []string{"ETag"},
+			AllowCredentials: true,
 		}))
 		router.Use(middleware.VaryOriginMiddleware())
 	}
@@ -36,7 +37,9 @@ func NewRouter(features *app.Features, logger *slog.Logger, allowedOrigins []str
 	})
 
 	v1 := router.Group("/api/v1")
-	features.Auth.RegisterRoutes(v1)
+	authGroup := v1.Group("")
+	authGroup.Use(middleware.SessionOriginMiddleware(allowedOrigins))
+	features.Auth.RegisterRoutes(authGroup)
 	features.AffectedArea.RegisterRoutes(v1)
 	features.CommandCenter.RegisterRoutes(v1)
 	features.Disaster.RegisterRoutes(v1)

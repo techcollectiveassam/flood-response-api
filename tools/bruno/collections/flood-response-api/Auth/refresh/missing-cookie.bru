@@ -1,0 +1,27 @@
+meta {
+  name: Refresh - missing cookie
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/refresh
+  auth: none
+}
+
+assert {
+  res.status: eq 401
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_refresh_token
+}
+
+tests {
+  test("missing refresh cookie returns invalid_refresh_token and clears the cookie", function() {
+    const err = res.getBody().error;
+    expect(err).to.have.property('code', 'invalid_refresh_token');
+    expect(err).to.have.property('message', 'invalid or expired refresh token');
+    const setCookie = [].concat(res.getHeader('Set-Cookie')).join(', ');
+    expect(setCookie).to.include('refresh_token=;');
+  });
+}

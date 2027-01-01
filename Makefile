@@ -1,4 +1,4 @@
-.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e
+.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e mail-up mail-down
 
 # Load .env so MIGRATIONS_DIR etc. are available if needed locally
 ifneq (,$(wildcard .env))
@@ -18,6 +18,12 @@ app-up: ## Start the application with Air hot reload
 
 app-down: ## Stop the application and database
 	docker compose down
+
+mail-up: ## Start local SMTP capture server (Mailpit UI: http://localhost:8025)
+	docker compose --profile mail up -d mailpit
+
+mail-down: ## Stop local SMTP capture server
+	docker compose --profile mail rm -sf mailpit
 
 ## --- Debugging ---
 
@@ -71,6 +77,7 @@ test: ## Run all Go tests inside the running app container
 	docker compose exec -T app go test ./... -v -count=1
 
 test-bruno: ## Run Bruno collection tests against the running dev stack (fast inner loop)
+	@if [ "$(APP_ENV)" = "production" ]; then echo "error: refusing to run test-bruno with APP_ENV=production" >&2; exit 1; fi
 	@mkdir -p test-results
 	@docker compose up -d app >/dev/null 2>&1
 	docker compose run --rm --remove-orphans bruno run -r --env ci --reporter-junit /results/bruno-junit.xml $(BRUNO_ARGS)

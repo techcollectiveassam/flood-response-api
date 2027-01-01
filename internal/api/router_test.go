@@ -23,8 +23,10 @@ func newTestRouter(t *testing.T, allowedOrigins ...string) *gin.Engine {
 		Logger: logger,
 		Config: &config.Config{
 			Auth: config.AuthConfig{
-				JWTSecret:      "router-test-jwt-secret-for-tests-0123456789",
-				AccessTokenTTL: time.Minute,
+				JWTSecret:       "router-test-jwt-secret-for-tests-0123456789",
+				OTPSecret:       "router-test-otp-secret-for-tests-0123456789",
+				AccessTokenTTL:  time.Minute,
+				RefreshTokenTTL: time.Hour,
 			},
 		},
 	})
@@ -62,7 +64,7 @@ func TestCORSAllowsConfiguredOriginOnPreflight(t *testing.T) {
 	assert.Equal(t, "https://app.example.org", w.Header().Get("Access-Control-Allow-Origin"))
 	assert.Contains(t, w.Header().Get("Access-Control-Allow-Methods"), http.MethodPost)
 	assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "Authorization")
-	assert.Empty(t, w.Header().Get("Access-Control-Allow-Credentials"))
+	assert.Equal(t, "true", w.Header().Get("Access-Control-Allow-Credentials"))
 }
 
 func TestCORSHeadersOnSimpleRequest(t *testing.T) {
@@ -135,6 +137,44 @@ func TestCORSBlocksAllOriginsWhenNoneConfigured(t *testing.T) {
 	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
 }
 
+func TestSessionOriginRejectsUntrustedSameSiteOriginWithoutCORS(t *testing.T) {
+	router := newTestRouter(t)
+
+	req := httptest.NewRequest(http.MethodPost, "https://api.example.org/api/v1/auth/refresh", nil)
+	req.Header.Set("Origin", "https://evil.example.org")
+	w := httptest.NewRecorder()
+
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), `"code":"invalid_origin"`)
+}
+
+func TestSessionOriginAllowsSameOriginAndMissingOrigin(t *testing.T) {
+	router := newTestRouter(t)
+
+	for _, tc := range []struct {
+		name   string
+		origin string
+	}{
+		{name: "same origin", origin: "https://api.example.org"},
+		{name: "no origin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://api.example.org/api/v1/auth/refresh", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			w := httptest.NewRecorder()
+
+			router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), `"code":"invalid_refresh_token"`)
+		})
+	}
+}
+
 func TestRouterRegistersAPIRoutes(t *testing.T) {
 	router := newTestRouter(t)
 
@@ -150,5 +190,9 @@ func TestRouterRegistersAPIRoutes(t *testing.T) {
 	assert.True(t, routes["GET /api/v1/disasters"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id"])
 	assert.True(t, routes["GET /api/v1/disasters/:ref_id/command-center"])
+	assert.True(t, routes["POST /api/v1/auth/register"])
 	assert.True(t, routes["POST /api/v1/auth/login"])
+	assert.True(t, routes["POST /api/v1/auth/refresh"])
+	assert.True(t, routes["POST /api/v1/auth/logout"])
+	assert.True(t, routes["GET /api/v1/auth/me"])
 }

@@ -17,6 +17,7 @@ type Config struct {
 	Sos         SosConfig
 	Cors        CorsConfig
 	Auth        AuthConfig
+	Mailer      MailerConfig
 }
 
 type CorsConfig struct {
@@ -24,8 +25,31 @@ type CorsConfig struct {
 }
 
 type AuthConfig struct {
-	JWTSecret      string
-	AccessTokenTTL time.Duration
+	JWTSecret       string
+	OTPSecret       string
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+	SecureCookies   bool
+}
+
+// MailerType selects how outgoing email is delivered (MAILER_TYPE).
+type MailerType string
+
+const (
+	MailerLogging MailerType = "logging"
+	MailerSMTP    MailerType = "smtp"
+)
+
+// MailerConfig selects how outgoing email is delivered. The remaining
+// fields are used when Type is MailerSMTP.
+type MailerConfig struct {
+	Type           MailerType
+	Host           string
+	Port           int
+	Username       string
+	Password       string
+	From           string
+	AllowPlaintext bool
 }
 
 type SosConfig struct {
@@ -84,6 +108,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	mailerConfig, err := loadMailerConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		Environment: valueOrDefault("APP_ENV", "development"),
 		Port:        valueOrDefault("PORT", "8080"),
@@ -93,6 +122,7 @@ func Load() (*Config, error) {
 		Sos:         sosConfig,
 		Cors:        loadCorsConfig(),
 		Auth:        authConfig,
+		Mailer:      mailerConfig,
 	}, nil
 }
 
@@ -104,6 +134,12 @@ func loadAuthConfig() (AuthConfig, error) {
 	if len(secret) < 32 {
 		return AuthConfig{}, fmt.Errorf("JWT_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
 	}
+	otpSecret := strings.TrimSpace(os.Getenv("OTP_SECRET"))
+	if otpSecret == "" {
+		return AuthConfig{}, fmt.Errorf("OTP_SECRET is required (generate with: openssl rand -hex 32)")
+	} else if len(otpSecret) < 32 {
+		return AuthConfig{}, fmt.Errorf("OTP_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
+	}
 	ttl, err := durationValue("ACCESS_TOKEN_TTL", 15*time.Minute)
 	if err != nil {
 		return AuthConfig{}, err
@@ -111,7 +147,69 @@ func loadAuthConfig() (AuthConfig, error) {
 	if ttl < time.Second {
 		return AuthConfig{}, fmt.Errorf("ACCESS_TOKEN_TTL must be at least 1s")
 	}
-	return AuthConfig{JWTSecret: secret, AccessTokenTTL: ttl}, nil
+	refreshTTL, err := durationValue("REFRESH_TOKEN_TTL", 7*24*time.Hour)
+	if err != nil {
+		return AuthConfig{}, err
+	}
+	if refreshTTL < time.Second {
+		return AuthConfig{}, fmt.Errorf("REFRESH_TOKEN_TTL must be at least 1s")
+	}
+	return AuthConfig{
+		JWTSecret:       secret,
+		OTPSecret:       otpSecret,
+		AccessTokenTTL:  ttl,
+		RefreshTokenTTL: refreshTTL,
+		SecureCookies:   valueOrDefault("APP_ENV", "development") != "development",
+	}, nil
+}
+
+func loadMailerConfig() (MailerConfig, error) {
+	port, err := intValue("SMTP_PORT", 587, 1)
+	if err != nil {
+		return MailerConfig{}, err
+	}
+	if port > 65535 {
+		return MailerConfig{}, fmt.Errorf("SMTP_PORT must be at most 65535")
+	}
+
+	mailerType := MailerType(strings.ToLower(strings.TrimSpace(valueOrDefault("MAILER_TYPE", string(MailerLogging)))))
+	if mailerType != MailerLogging && mailerType != MailerSMTP {
+		return MailerConfig{}, fmt.Errorf("MAILER_TYPE must be %q or %q", MailerLogging, MailerSMTP)
+	}
+	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	from := strings.TrimSpace(os.Getenv("SMTP_FROM"))
+	if mailerType == MailerSMTP {
+		if host == "" {
+			return MailerConfig{}, fmt.Errorf("SMTP_HOST is required when MAILER_TYPE=smtp")
+		}
+		if from == "" {
+			return MailerConfig{}, fmt.Errorf("SMTP_FROM is required when MAILER_TYPE=smtp")
+		}
+	} else if valueOrDefault("APP_ENV", "development") != "development" {
+		// The logging mailer would leak email links into logs; fail loud instead.
+		return MailerConfig{}, fmt.Errorf("MAILER_TYPE=smtp is required outside development")
+	}
+	if from == "" {
+		from = "no-reply@flood-response-api"
+	}
+
+	allowPlaintext, err := boolValue("SMTP_ALLOW_PLAINTEXT", false)
+	if err != nil {
+		return MailerConfig{}, err
+	}
+	if allowPlaintext && valueOrDefault("APP_ENV", "development") != "development" {
+		return MailerConfig{}, fmt.Errorf("SMTP_ALLOW_PLAINTEXT is only allowed in development")
+	}
+
+	return MailerConfig{
+		Type:           mailerType,
+		Host:           host,
+		Port:           port,
+		Username:       strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		Password:       os.Getenv("SMTP_PASSWORD"),
+		From:           from,
+		AllowPlaintext: allowPlaintext,
+	}, nil
 }
 
 func loadCorsConfig() CorsConfig {
@@ -210,6 +308,16 @@ func listValue(key string) []string {
 	}
 
 	return values
+}
+
+func boolValue(key string, fallback bool) (bool, error) {
+	value := valueOrDefault(key, strconv.FormatBool(fallback))
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+
+	return parsed, nil
 }
 
 func intValue(key string, fallback, min int) (int, error) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database/sqlcgen"
 )
 
@@ -81,6 +82,6 @@ func run() error {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 
-	fmt.Printf("tenant superuser created: id=%d email=%s mobile=%s tenant=%q\n", user.ID, user.Email, user.Mobile, strings.TrimSpace(tenant.Name))
+	fmt.Printf("tenant superuser created: id=%d email=%s mobile=%s tenant=%q\n", user.ID, database.TextValue(user.Email), user.Mobile, strings.TrimSpace(tenant.Name))
 	return nil
 }

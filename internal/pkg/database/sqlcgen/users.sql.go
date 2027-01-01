@@ -20,13 +20,13 @@ VALUES (
     $2,
     $3
 )
-RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 `
 
 type CreateUserParams struct {
-	Email        string `json:"email"`
-	Mobile       string `json:"mobile"`
-	PasswordHash string `json:"password_hash"`
+	Email        *string `json:"email"`
+	Mobile       string  `json:"mobile"`
+	PasswordHash string  `json:"password_hash"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -41,7 +41,9 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
@@ -52,7 +54,7 @@ SET is_active = FALSE,
     deleted_at = CURRENT_TIMESTAMP,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 `
 
 func (q *Queries) DeactivateUser(ctx context.Context, id int64) (User, error) {
@@ -67,18 +69,20 @@ func (q *Queries) DeactivateUser(ctx context.Context, id int64) (User, error) {
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 FROM users
 WHERE email = $1
 `
 
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
+func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
 	var i User
 	err := row.Scan(
@@ -90,13 +94,15 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 FROM users
 WHERE id = $1
 `
@@ -113,13 +119,15 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (User, error) {
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
 
 const getUserByMobile = `-- name: GetUserByMobile :one
-SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 FROM users
 WHERE mobile = $1
 `
@@ -136,13 +144,15 @@ func (q *Queries) GetUserByMobile(ctx context.Context, mobile string) (User, err
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 FROM users
 WHERE deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
@@ -166,7 +176,9 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.DeletedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.EmailVerifiedAt,
+			&i.VerifiedAt,
+			&i.VerifiedVia,
+			&i.VerifiedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -178,6 +190,53 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const lockUserForUpdate = `-- name: LockUserForUpdate :one
+SELECT id FROM users WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockUserForUpdate(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockUserForUpdate, id)
+	var id_2 int64
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const markUserVerified = `-- name: MarkUserVerified :one
+UPDATE users
+SET verified_at = CURRENT_TIMESTAMP,
+    verified_via = $2,
+    verified_by = $3,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+  AND verified_at IS NULL
+RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
+`
+
+type MarkUserVerifiedParams struct {
+	ID          int64            `json:"id"`
+	VerifiedVia *UserVerifiedVia `json:"verified_via"`
+	VerifiedBy  *int64           `json:"verified_by"`
+}
+
+func (q *Queries) MarkUserVerified(ctx context.Context, arg MarkUserVerifiedParams) (User, error) {
+	row := q.db.QueryRow(ctx, markUserVerified, arg.ID, arg.VerifiedVia, arg.VerifiedBy)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Mobile,
+		&i.PasswordHash,
+		&i.IsActive,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
+	)
+	return i, err
+}
+
 const updateUser = `-- name: UpdateUser :one
 UPDATE users
 SET email = $2,
@@ -185,14 +244,14 @@ SET email = $2,
     is_active = $4,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 `
 
 type UpdateUserParams struct {
-	ID       int64  `json:"id"`
-	Email    string `json:"email"`
-	Mobile   string `json:"mobile"`
-	IsActive bool   `json:"is_active"`
+	ID       int64   `json:"id"`
+	Email    *string `json:"email"`
+	Mobile   string  `json:"mobile"`
+	IsActive bool    `json:"is_active"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
@@ -212,32 +271,9 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
-	)
-	return i, err
-}
-
-const updateUserEmailVerifiedAt = `-- name: UpdateUserEmailVerifiedAt :one
-UPDATE users
-SET email_verified_at = CURRENT_TIMESTAMP,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
-RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
-`
-
-func (q *Queries) UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (User, error) {
-	row := q.db.QueryRow(ctx, updateUserEmailVerifiedAt, id)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.Mobile,
-		&i.PasswordHash,
-		&i.IsActive,
-		&i.DeletedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }
@@ -247,7 +283,7 @@ UPDATE users
 SET password_hash = $2,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, email_verified_at
+RETURNING id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 `
 
 type UpdateUserPasswordParams struct {
@@ -267,7 +303,9 @@ func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPassword
 		&i.DeletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.EmailVerifiedAt,
+		&i.VerifiedAt,
+		&i.VerifiedVia,
+		&i.VerifiedBy,
 	)
 	return i, err
 }

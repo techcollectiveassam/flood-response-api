@@ -211,5 +211,6 @@ Docker Compose provides development environment variables automatically from `.e
 | `MIGRATIONS_DIR` | Migrations directory | `internal/pkg/database/migrations` |
 | `JWT_SECRET` | Secret signing access tokens; **required, minimum 32 characters** (`openssl rand -hex 32`) | — |
 | `ACCESS_TOKEN_TTL` | Access token lifetime | `15m` |
+| `REFRESH_TOKEN_TTL` | Rotating refresh token lifetime (httpOnly cookie; `Secure` outside `development`) | `168h` |
 
 See `.env-example` for the full development configuration.

@@ -12,6 +12,14 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
+// Password length policy shared by login DTOs, registration, and bootstrap.
+// The DTO binding tags mirror these values (validator tags cannot reference
+// constants, so keep them in sync when changing).
+const (
+	MinPasswordLength = 12
+	MaxPasswordLength = 1024
+)
+
 // Argon2id parameters (RFC 9106 second recommended profile: 64 MiB memory per
 // hash/verify, so concurrent logins multiply this footprint).
 const (

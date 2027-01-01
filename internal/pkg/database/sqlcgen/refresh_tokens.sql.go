@@ -8,34 +8,56 @@ package sqlcgen
 import (
 	"context"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createRefreshToken = `-- name: CreateRefreshToken :one
 INSERT INTO refresh_tokens (
     user_id,
+    session_id,
     token_hash,
     expires_at
 )
 VALUES (
     $1,
     $2,
-    $3
+    $3,
+    $4
 )
-RETURNING id, user_id, token_hash, expires_at, revoked_at, created_at
+RETURNING id, user_id, session_id, token_hash, expires_at, revoked_at, created_at
 `
 
 type CreateRefreshTokenParams struct {
 	UserID    int64     `json:"user_id"`
+	SessionID uuid.UUID `json:"session_id"`
 	TokenHash string    `json:"token_hash"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error) {
-	row := q.db.QueryRow(ctx, createRefreshToken, arg.UserID, arg.TokenHash, arg.ExpiresAt)
-	var i RefreshToken
+type CreateRefreshTokenRow struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"user_id"`
+	SessionID uuid.UUID          `json:"session_id"`
+	TokenHash string             `json:"token_hash"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (CreateRefreshTokenRow, error) {
+	row := q.db.QueryRow(ctx, createRefreshToken,
+		arg.UserID,
+		arg.SessionID,
+		arg.TokenHash,
+		arg.ExpiresAt,
+	)
+	var i CreateRefreshTokenRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
+		&i.SessionID,
 		&i.TokenHash,
 		&i.ExpiresAt,
 		&i.RevokedAt,
@@ -45,17 +67,28 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 }
 
 const getRefreshTokenByHash = `-- name: GetRefreshTokenByHash :one
-SELECT id, user_id, token_hash, expires_at, revoked_at, created_at
+SELECT id, user_id, session_id, token_hash, expires_at, revoked_at, created_at
 FROM refresh_tokens
 WHERE token_hash = $1
 `
 
-func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error) {
+type GetRefreshTokenByHashRow struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"user_id"`
+	SessionID uuid.UUID          `json:"session_id"`
+	TokenHash string             `json:"token_hash"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (GetRefreshTokenByHashRow, error) {
 	row := q.db.QueryRow(ctx, getRefreshTokenByHash, tokenHash)
-	var i RefreshToken
+	var i GetRefreshTokenByHashRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
+		&i.SessionID,
 		&i.TokenHash,
 		&i.ExpiresAt,
 		&i.RevokedAt,
@@ -69,21 +102,45 @@ UPDATE refresh_tokens
 SET revoked_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND revoked_at IS NULL
-RETURNING id, user_id, token_hash, expires_at, revoked_at, created_at
+  AND expires_at > CURRENT_TIMESTAMP
+RETURNING id, user_id, session_id, token_hash, expires_at, revoked_at, created_at
 `
 
-func (q *Queries) RevokeRefreshToken(ctx context.Context, id int64) (RefreshToken, error) {
+type RevokeRefreshTokenRow struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"user_id"`
+	SessionID uuid.UUID          `json:"session_id"`
+	TokenHash string             `json:"token_hash"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt time.Time          `json:"created_at"`
+}
+
+func (q *Queries) RevokeRefreshToken(ctx context.Context, id int64) (RevokeRefreshTokenRow, error) {
 	row := q.db.QueryRow(ctx, revokeRefreshToken, id)
-	var i RefreshToken
+	var i RevokeRefreshTokenRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
+		&i.SessionID,
 		&i.TokenHash,
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const revokeSessionRefreshTokens = `-- name: RevokeSessionRefreshTokens :exec
+UPDATE refresh_tokens
+SET revoked_at = CURRENT_TIMESTAMP
+WHERE session_id = $1
+  AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeSessionRefreshTokens(ctx context.Context, sessionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeSessionRefreshTokens, sessionID)
+	return err
 }
 
 const revokeUserRefreshTokens = `-- name: RevokeUserRefreshTokens :exec

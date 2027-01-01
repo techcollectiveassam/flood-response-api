@@ -583,6 +583,51 @@ func (ns NullSosStatus) Value() (driver.Value, error) {
 	return string(ns.SosStatus), nil
 }
 
+type UserVerifiedVia string
+
+const (
+	UserVerifiedViaEmail     UserVerifiedVia = "email"
+	UserVerifiedViaMobile    UserVerifiedVia = "mobile"
+	UserVerifiedViaInvite    UserVerifiedVia = "invite"
+	UserVerifiedViaManual    UserVerifiedVia = "manual"
+	UserVerifiedViaBootstrap UserVerifiedVia = "bootstrap"
+)
+
+func (e *UserVerifiedVia) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = UserVerifiedVia(s)
+	case string:
+		*e = UserVerifiedVia(s)
+	default:
+		return fmt.Errorf("unsupported scan type for UserVerifiedVia: %T", src)
+	}
+	return nil
+}
+
+type NullUserVerifiedVia struct {
+	UserVerifiedVia UserVerifiedVia `json:"user_verified_via"`
+	Valid           bool            `json:"valid"` // Valid is true if UserVerifiedVia is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullUserVerifiedVia) Scan(value interface{}) error {
+	if value == nil {
+		ns.UserVerifiedVia, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.UserVerifiedVia.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullUserVerifiedVia) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.UserVerifiedVia), nil
+}
+
 type VolunteerVerificationStatus string
 
 const (
@@ -726,6 +771,7 @@ type RefreshToken struct {
 	ExpiresAt time.Time          `json:"expires_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt time.Time          `json:"created_at"`
+	SessionID uuid.UUID          `json:"session_id"`
 }
 
 type ReliefRequest struct {
@@ -802,15 +848,17 @@ type TenantMember struct {
 }
 
 type User struct {
-	ID              int64              `json:"id"`
-	Email           string             `json:"email"`
-	Mobile          string             `json:"mobile"`
-	PasswordHash    string             `json:"password_hash"`
-	IsActive        bool               `json:"is_active"`
-	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
-	CreatedAt       time.Time          `json:"created_at"`
-	UpdatedAt       time.Time          `json:"updated_at"`
-	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
+	ID           int64              `json:"id"`
+	Email        *string            `json:"email"`
+	Mobile       string             `json:"mobile"`
+	PasswordHash string             `json:"password_hash"`
+	IsActive     bool               `json:"is_active"`
+	DeletedAt    pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+	VerifiedAt   pgtype.Timestamptz `json:"verified_at"`
+	VerifiedVia  *UserVerifiedVia   `json:"verified_via"`
+	VerifiedBy   *int64             `json:"verified_by"`
 }
 
 type Volunteer struct {

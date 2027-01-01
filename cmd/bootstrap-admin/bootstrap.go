@@ -13,12 +13,6 @@ import (
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database/sqlcgen"
 )
 
-const minPasswordLength = 12
-
-// maxPasswordLength mirrors the login DTO limit (internal/app/auth):
-// passwords longer than this could never authenticate over HTTP.
-const maxPasswordLength = 1024
-
 // TenantMeta is the single tenant's descriptive/contact details, stored in
 // the tenants table. Contact fields are optional (empty means NULL); they
 // are the tenant's public contacts, distinct from members' personal contacts.
@@ -35,7 +29,7 @@ type querier interface {
 	ExistsTenantSuperuser(ctx context.Context) (bool, error)
 	GetRoleByNameAndScope(ctx context.Context, arg sqlcgen.GetRoleByNameAndScopeParams) (sqlcgen.Role, error)
 	CreateUser(ctx context.Context, arg sqlcgen.CreateUserParams) (sqlcgen.User, error)
-	UpdateUserEmailVerifiedAt(ctx context.Context, id int64) (sqlcgen.User, error)
+	MarkUserVerified(ctx context.Context, arg sqlcgen.MarkUserVerifiedParams) (sqlcgen.User, error)
 	CreateTenantMember(ctx context.Context, arg sqlcgen.CreateTenantMemberParams) (sqlcgen.TenantMember, error)
 	CreateTenant(ctx context.Context, arg sqlcgen.CreateTenantParams) (sqlcgen.Tenant, error)
 }
@@ -54,8 +48,8 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 		return sqlcgen.User{}, err
 	}
 	passwordRunes := utf8.RuneCountInString(password)
-	if passwordRunes < minPasswordLength || passwordRunes > maxPasswordLength || strings.TrimSpace(password) == "" {
-		return sqlcgen.User{}, fmt.Errorf("password must be between %d and %d characters and not all whitespace", minPasswordLength, maxPasswordLength)
+	if passwordRunes < auth.MinPasswordLength || passwordRunes > auth.MaxPasswordLength || strings.TrimSpace(password) == "" {
+		return sqlcgen.User{}, fmt.Errorf("password must be between %d and %d characters and not all whitespace", auth.MinPasswordLength, auth.MaxPasswordLength)
 	}
 
 	exists, err := q.ExistsTenantSuperuser(ctx)
@@ -84,7 +78,7 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 	}
 
 	user, err := q.CreateUser(ctx, sqlcgen.CreateUserParams{
-		Email:        email,
+		Email:        &email,
 		Mobile:       mobile,
 		PasswordHash: passwordHash,
 	})
@@ -92,9 +86,10 @@ func bootstrap(ctx context.Context, q querier, email, mobile, password string, t
 		return sqlcgen.User{}, fmt.Errorf("create user: %w", err)
 	}
 
-	user, err = q.UpdateUserEmailVerifiedAt(ctx, user.ID)
+	verifiedVia := sqlcgen.UserVerifiedViaBootstrap
+	user, err = q.MarkUserVerified(ctx, sqlcgen.MarkUserVerifiedParams{ID: user.ID, VerifiedVia: &verifiedVia})
 	if err != nil {
-		return sqlcgen.User{}, fmt.Errorf("mark superuser email verified: %w", err)
+		return sqlcgen.User{}, fmt.Errorf("mark superuser verified: %w", err)
 	}
 
 	if _, err := q.CreateTenantMember(ctx, sqlcgen.CreateTenantMemberParams{
@@ -125,12 +120,12 @@ func normalizeBootstrapInput(email, mobile string) (string, string, error) {
 		return "", "", fmt.Errorf("email is not a valid email address")
 	}
 
-	mobile = strings.TrimSpace(mobile)
-	if len(mobile) == 0 || len(mobile) > 20 {
-		return "", "", fmt.Errorf("mobile is required and must be at most 20 characters")
+	normalizedMobile, ok := auth.NormalizeMobile(mobile)
+	if !ok {
+		return "", "", fmt.Errorf("mobile must be a valid Indian mobile number")
 	}
 
-	return email, mobile, nil
+	return email, normalizedMobile, nil
 }
 
 // Column limits mirror the tenants table (name/contact_email VARCHAR(255),

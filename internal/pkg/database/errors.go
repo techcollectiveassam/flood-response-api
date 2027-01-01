@@ -38,6 +38,8 @@ func TranslateError(err error) error {
 		return apperror.Conflict("invalid_reference", "the referenced record does not exist")
 	case "23502":
 		return apperror.BadRequest("missing_required_field", "a required field is missing")
+	case "23514":
+		return apperror.BadRequest("check_violation", "a check constraint was violated")
 	case "23505":
 		return apperror.Conflict("duplicate_record", "a record with the same key already exists")
 	case "22001":

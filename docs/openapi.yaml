@@ -46,6 +46,53 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
               example:
                 status: ok
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Register a volunteer account
+      description: |
+        Public self-registration by mobile number. The mobile is normalized
+        to its 10-digit form, so `+91 98765 43210`, `9876543210`, and
+        `09876543210` are the same account. Email is optional; when supplied,
+        a verification email is sent after registration. The account is always
+        created with the volunteer role only — a role or organization cannot
+        be requested. No session is issued by registration. Unknown request
+        fields are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+            examples:
+              mobileOnly:
+                summary: Register with mobile only
+                value:
+                  mobile: "9876543210"
+                  password: "<password>"
+      responses:
+        "201":
+          description: Volunteer account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeData"
+        "400":
+          description: |
+            Invalid request. `invalid_request_body` for malformed JSON or
+            failed field validation (missing mobile, malformed email, or a
+            password shorter than 12 / longer than 1024 characters);
+            `invalid_mobile` when the mobile is not a valid Indian mobile
+            number.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/auth/login:
     post:
       tags: [auth]
@@ -55,9 +102,12 @@ paths:
         Authenticates with email or mobile plus password and returns a
         short-lived access token. Unknown accounts, wrong passwords, and
         deactivated accounts all fail with the same `invalid_credentials`
-        error. Accounts whose email is not verified are rejected with
-        `email_not_verified` (the bootstrap-created tenant superuser is
-        exempt). Refresh tokens arrive with the refresh increment.
+        error. An account with an email must be verified (by any method) before
+        login; unverified email accounts are rejected with
+        `email_not_verified` (the bootstrap superuser is verified at creation).
+        On success, a rotating refresh token
+        is also set in an httpOnly `refresh_token` cookie scoped to
+        `/api/v1/auth`.
       requestBody:
         required: true
         content:
@@ -78,6 +128,14 @@ paths:
       responses:
         "200":
           description: Login succeeded
+          headers:
+            Set-Cookie:
+              description: |
+                Rotating refresh token cookie (`refresh_token`). `HttpOnly`,
+                `SameSite=Lax`, `Path=/api/v1/auth`, `Secure` outside
+                `development`, and `Max-Age` equal to `REFRESH_TOKEN_TTL`.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -96,6 +154,102 @@ paths:
           $ref: "#/components/responses/InvalidCredentials"
         "403":
           $ref: "#/components/responses/EmailNotVerified"
+        "415":
+          description: |
+            `Content-Type` is not `application/json`
+            (`unsupported_media_type`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Rotate the refresh token
+      description: |
+        Reads the `refresh_token` httpOnly cookie, validates and revokes the
+        stored refresh token, and issues a new short-lived access token plus a
+        rotated refresh token cookie. Presenting an already-revoked token
+        revokes all of the user's refresh tokens. A missing, unknown, expired,
+        revoked, or inactive/unverified account's token returns
+        `invalid_refresh_token` and clears the cookie.
+      parameters:
+        - name: refresh_token
+          in: cookie
+          required: false
+          description: Rotating refresh token issued by login or a previous refresh.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Tokens rotated
+          headers:
+            Set-Cookie:
+              description: Rotated refresh token cookie with the same attributes as login.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginData"
+        "401":
+          $ref: "#/components/responses/InvalidRefreshToken"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Log out
+      description: |
+        Revokes the refresh token from the `refresh_token` cookie, if one
+        exists, and clears the cookie. Only the presented session is ended;
+        the user's other sessions stay active. Idempotent: succeeds even
+        when no valid refresh cookie is present, so the endpoint does not
+        require an access token. The current access token remains valid
+        until it expires.
+      parameters:
+        - name: refresh_token
+          in: cookie
+          required: false
+          description: Rotating refresh token issued by login or a previous refresh.
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Logged out and refresh cookie cleared
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      operationId: getCurrentUser
+      summary: Get the current user
+      description: |
+        Returns the user identified by the bearer access token. The account
+        is rechecked on every call, so a deactivated or deleted account is
+        rejected even with an unexpired token.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeData"
+        "401":
+          description: |
+            Missing or malformed `Authorization` header (`unauthenticated`),
+            an invalid or expired access token (`invalid_token`), or the
+            account no longer exists or is inactive (`unauthenticated`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/disasters:
@@ -565,6 +719,11 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     SOSTrackingId:
       name: tracking_id
@@ -772,7 +931,8 @@ components:
     EmailNotVerified:
       description: |
         The account's email address has not been verified yet. The
-        bootstrap-created tenant superuser is exempt from this check.
+        bootstrap-created tenant superuser's email is marked verified at
+        creation.
       content:
         application/json:
           schema:
@@ -781,6 +941,19 @@ components:
             error:
               code: email_not_verified
               message: email address is not verified
+    InvalidRefreshToken:
+      description: |
+        The refresh cookie is missing, unknown, expired, revoked, or belongs
+        to an account that is no longer active or verified. The cookie is
+        cleared.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: invalid_refresh_token
+              message: invalid or expired refresh token
   schemas:
     HealthStatus:
       type: object
@@ -942,6 +1115,28 @@ components:
         password:
           type: string
           format: password
+    RegisterRequest:
+      type: object
+      required: [mobile, password]
+      description: |
+        Public volunteer registration. `mobile` (Indian mobile number,
+        normalized to 10 digits) and `password` (12–1024 characters, not all
+        whitespace) are required. `email` is optional; when supplied, a
+        verification code is emailed to the address.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        mobile:
+          type: string
+          minLength: 10
+          maxLength: 20
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 1024
     LoginToken:
       type: object
       required: [access_token, token_type, expires_in]
@@ -962,6 +1157,27 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/LoginToken"
+    CurrentUser:
+      type: object
+      required: [email, mobile]
+      properties:
+        email:
+          type: ["string", "null"]
+        mobile:
+          type: string
+        verified_at:
+          type: ["string", "null"]
+          format: date-time
+        verified_via:
+          type: ["string", "null"]
+          description: Verification method (`email`, `mobile`, `invite`, `manual`, `bootstrap`); null when unverified
+      additionalProperties: false
+    MeData:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/CurrentUser"
     LocationPayload:
       type: object
       required: [source]
