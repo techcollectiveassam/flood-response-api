@@ -1,15 +1,22 @@
 package auth
 
+import (
+	"fmt"
+	"time"
+
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/mailer"
+)
+
 // verificationEmail builds the email-verification message sent on
-// registration (once email registration is enabled by the verification
-// increment).
-func verificationEmail(to string, link string) Message {
+// registration when an email is supplied. It carries only a short-lived
+// code, never a link, so no frontend route needs to exist to redeem it.
+func verificationEmail(to string, code string, ttl time.Duration) mailer.Message {
 	body := "Hello,\n\n" +
-		"Verify your email address by opening this link:\n" +
-		link + "\n\n" +
-		"This link expires in 24 hours.\n" +
+		"Your Flood Response API verification code is:\n" +
+		code + "\n\n" +
+		fmt.Sprintf("This code expires in %d minutes.\n", ttl/time.Minute) +
 		"If you did not create this account, ignore this email.\n"
-	return Message{
+	return mailer.Message{
 		To:      to,
 		Subject: "Verify your Flood Response API account",
 		Body:    body,

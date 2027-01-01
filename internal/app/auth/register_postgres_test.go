@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/mailer"
 )
 
 // TestRegisterPostgres exercises registration, the nullable-email migration
@@ -46,7 +47,7 @@ func TestRegisterPostgres(t *testing.T) {
 
 	repo := NewRepository(pool)
 	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
-	service := NewService(repo, tokens, time.Hour)
+	service := NewService(repo, tokens, time.Hour, mailer.LoggingMailer{}, testOTPSecret)
 
 	// Two mobile-only volunteers: multiple NULL emails must coexist.
 	for i := int64(0); i < 2; i++ {
@@ -68,6 +69,23 @@ func TestRegisterPostgres(t *testing.T) {
 	loginResp, err := service.Login(ctx, LoginRequest{Mobile: mobile(0), Password: testRegistrationPassword})
 	require.NoError(t, err)
 	assert.NotEmpty(t, loginResp.AccessToken)
+
+	// Registration with an email stores a verification token for that user.
+	emailResp, err := service.Register(ctx, RegisterRequest{
+		Email:  fmt.Sprintf("verify-%s@example.org", mobile(70)),
+		Mobile: mobile(70), Password: testRegistrationPassword,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, emailResp.Email)
+	emailUser, err := repo.GetUserByMobile(ctx, mobile(70))
+	require.NoError(t, err)
+	createdUserIDs = append(createdUserIDs, emailUser.ID)
+	var tokenCount int
+	err = pool.QueryRow(ctx,
+		`SELECT count(*) FROM email_verification_tokens WHERE user_id = $1 AND purpose = 'registration' AND used_at IS NULL AND expires_at > now()`,
+		emailUser.ID).Scan(&tokenCount)
+	require.NoError(t, err)
+	assert.Equal(t, 1, tokenCount)
 
 	// Duplicate mobile surfaces as a conflict through the real repository.
 	_, err = service.Register(ctx, RegisterRequest{Mobile: mobile(0), Password: testRegistrationPassword})

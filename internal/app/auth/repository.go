@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +28,7 @@ type Repository interface {
 	RevokeUserRefreshTokens(ctx context.Context, userID int64) error
 	CreateUser(ctx context.Context, user *User) error
 	CreateVolunteer(ctx context.Context, userID int64) error
+	CreateEmailVerificationToken(ctx context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error
 }
 
 type PostgresRepository struct {
@@ -167,6 +169,17 @@ func (r *PostgresRepository) CreateVolunteer(ctx context.Context, userID int64) 
 		return database.TranslateError(err)
 	}
 	return nil
+}
+
+func (r *PostgresRepository) CreateEmailVerificationToken(ctx context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error {
+	_, err := r.queries.CreateEmailVerificationToken(ctx, sqlcgen.CreateEmailVerificationTokenParams{
+		UserID:    &userID,
+		Email:     email,
+		Purpose:   sqlcgen.EmailVerificationPurposeRegistration,
+		TokenHash: tokenHash,
+		ExpiresAt: expiresAt,
+	})
+	return database.TranslateError(err)
 }
 
 func userFromRow(row sqlcgen.User) *User {

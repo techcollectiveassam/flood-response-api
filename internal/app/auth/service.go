@@ -14,6 +14,7 @@ import (
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/logging"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/mailer"
 )
 
 var (
@@ -26,7 +27,6 @@ var (
 	ErrShortPassword                  = apperror.BadRequest("invalid_password", "password must be at least 12 characters")
 	ErrPasswordTooLong                = apperror.BadRequest("invalid_password", "password must be at most 1024 characters")
 	ErrInvalidMobile                  = apperror.BadRequest("invalid_mobile", "invalid mobile number")
-	ErrEmailRegistrationDisabled      = apperror.BadRequest("email_registration_disabled", "email registration is not available yet; register with mobile only")
 	ErrTooManyConcurrentRegistrations = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_registrations", "too many concurrent registration attempts")
 	ErrTooManyConcurrentLogins        = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
 )
@@ -37,6 +37,8 @@ var (
 const maxConcurrentVerifications = 4
 
 const defaultRefreshTokenTTL = 7 * 24 * time.Hour
+
+const emailVerificationCodeTTL = 10 * time.Minute
 
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
@@ -49,20 +51,27 @@ type Service struct {
 	repository      Repository
 	tokens          *authpkg.TokenService
 	refreshTokenTTL time.Duration
+	mailer          mailer.Mailer
+	otpSecret       string
 	verifySem       chan struct{}
 }
 
-func NewService(repository Repository, tokens *authpkg.TokenService, refreshTokenTTL time.Duration) *Service {
+func NewService(repository Repository, tokens *authpkg.TokenService, refreshTokenTTL time.Duration, mailSender mailer.Mailer, otpSecret string) *Service {
 	if refreshTokenTTL <= 0 {
 		refreshTokenTTL = defaultRefreshTokenTTL
 	}
 	if refreshTokenTTL < time.Second {
 		panic("auth: refresh token TTL must be at least 1 second")
 	}
+	if len(otpSecret) < 32 {
+		panic("auth: OTP secret must be at least 32 bytes")
+	}
 	return &Service{
 		repository:      repository,
 		tokens:          tokens,
 		refreshTokenTTL: refreshTokenTTL,
+		mailer:          mailSender,
+		otpSecret:       otpSecret,
 		verifySem:       make(chan struct{}, maxConcurrentVerifications),
 	}
 }
@@ -309,10 +318,10 @@ func (s *Service) GetCurrentUser(ctx context.Context, userID int64) (*MeResponse
 	}, nil
 }
 
-// Register creates a volunteer account by mobile number. Email is rejected
-// for now: SMTP sending is configured, but without verification endpoints an
-// unverified email would lock the account out and squat the address (email
-// registration returns with the verification increment). The request can
+// Register creates a volunteer account by mobile number, with an optional
+// email. When an email is supplied, a verification code is created in the
+// same transaction and the verification email is sent after commit
+// (best-effort: a mail failure does not fail registration). The request can
 // never choose a role or organization:
 // every registration is a plain volunteer. No session is issued here.
 func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeResponse, error) {
@@ -327,10 +336,6 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 	if !ok {
 		logger.Warn("registration failed", "reason", "invalid_mobile_format")
 		return nil, ErrInvalidMobile
-	}
-	if email != "" {
-		logger.Warn("registration failed", "reason", "email_not_supported")
-		return nil, ErrEmailRegistrationDisabled
 	}
 	passwordRunes := utf8.RuneCountInString(req.Password)
 	if passwordRunes < authpkg.MinPasswordLength || strings.TrimSpace(req.Password) == "" {
@@ -355,12 +360,29 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 		return nil, apperror.Internal("password_hash_failed", "failed to hash password", err)
 	}
 
+	var verificationCode, verificationCodeHash string
+	if email != "" {
+		var codeErr error
+		verificationCode, codeErr = authpkg.NewOTPCode()
+		if codeErr != nil {
+			logger.Error("register: generate verification code", "error", codeErr)
+			return nil, apperror.Internal("verification_code_failed", "failed to generate verification code", codeErr)
+		}
+		verificationCodeHash = authpkg.HashOTP(s.otpSecret, email, verificationCode)
+	}
+
 	user := &User{Email: email, Mobile: mobile, PasswordHash: hash}
 	err = s.repository.WithTx(ctx, func(repo Repository) error {
 		if err := repo.CreateUser(ctx, user); err != nil {
 			return err
 		}
-		return repo.CreateVolunteer(ctx, user.ID)
+		if err := repo.CreateVolunteer(ctx, user.ID); err != nil {
+			return err
+		}
+		if email != "" {
+			return repo.CreateEmailVerificationToken(ctx, user.ID, email, verificationCodeHash, time.Now().Add(emailVerificationCodeTTL))
+		}
+		return nil
 	})
 	if err != nil {
 		if apperror.HTTPStatus(err) >= 500 {
@@ -369,6 +391,14 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 			logger.Warn("registration failed", "error", err)
 		}
 		return nil, err
+	}
+
+	if email != "" {
+		// WithoutCancel: the account is already committed, so a client
+		// disconnect must not abort delivery (the mailer deadlines bound it).
+		if err := s.mailer.Send(context.WithoutCancel(ctx), verificationEmail(email, verificationCode, emailVerificationCodeTTL)); err != nil {
+			logger.Error("register: send verification email", "error", err)
+		}
 	}
 
 	logger.Info("registration succeeded", "user_id", user.ID)

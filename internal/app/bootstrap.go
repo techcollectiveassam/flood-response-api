@@ -24,6 +24,7 @@ func NewFeatures(application *Application) *Features {
 		Auth: auth.New(
 			application.DB,
 			application.Config.Auth,
+			application.Config.Mailer,
 		),
 		AffectedArea: affectedarea.New(
 			application.DB,

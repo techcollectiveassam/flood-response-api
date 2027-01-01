@@ -388,8 +388,16 @@ func TestRegisterHandlerRejectsShortPasswordAndMissingMobile(t *testing.T) {
 	rec = postRegister(router, `{"password":"test-password-123"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"field":"mobile"`)
+}
 
-	rec = postRegister(router, `{"email":"new@example.org","mobile":"9876543210","password":"test-password-123"}`)
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"code":"email_registration_disabled"`)
+func TestRegisterHandlerWithEmailSucceeds(t *testing.T) {
+	repo := newFakeRepository()
+	router := newTestRouter(repo)
+
+	rec := postRegister(router, `{"email":"new@example.org","mobile":"9876543210","password":"test-password-123"}`)
+	assert.Equal(t, http.StatusCreated, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"email":"new@example.org"`)
+	assert.Contains(t, rec.Body.String(), `"verified_at":null`)
+	assert.True(t, repo.volunteersByUserID[1])
+	require.Len(t, repo.verificationTokenHashes, 1)
 }

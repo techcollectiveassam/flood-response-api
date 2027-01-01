@@ -12,9 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/mailer"
 )
 
 const testJWTSecret = "test-jwt-secret-for-auth-tests-0123456789"
+
+const testOTPSecret = "test-otp-secret-for-auth-tests-0123456789"
 
 const testPassword = "correct-password"
 
@@ -38,6 +41,18 @@ type fakeRepository struct {
 	nextUserID         int64
 	volunteersByUserID map[int64]bool
 	createUserErr      error
+
+	verificationTokenHashes []string
+}
+
+type fakeMailer struct {
+	messages []mailer.Message
+	err      error
+}
+
+func (m *fakeMailer) Send(_ context.Context, msg mailer.Message) error {
+	m.messages = append(m.messages, msg)
+	return m.err
 }
 
 func newFakeRepository() *fakeRepository {
@@ -159,6 +174,11 @@ func (f *fakeRepository) CreateVolunteer(_ context.Context, userID int64) error 
 	return nil
 }
 
+func (f *fakeRepository) CreateEmailVerificationToken(_ context.Context, _ int64, _ string, tokenHash string, _ time.Time) error {
+	f.verificationTokenHashes = append(f.verificationTokenHashes, tokenHash)
+	return nil
+}
+
 func (f *fakeRepository) RevokeUserRefreshTokens(_ context.Context, userID int64) error {
 	f.revokeUserCalls = append(f.revokeUserCalls, userID)
 	if f.revokeUserErr != nil {
@@ -193,8 +213,12 @@ func newTestUser(t *testing.T, mutate func(*User)) *User {
 }
 
 func newTestService(repo Repository) (*Service, *authpkg.TokenService) {
+	return newTestServiceWithMailer(repo, &fakeMailer{})
+}
+
+func newTestServiceWithMailer(repo Repository, mailSender mailer.Mailer) (*Service, *authpkg.TokenService) {
 	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
-	return NewService(repo, tokens, testRefreshTokenTTL), tokens
+	return NewService(repo, tokens, testRefreshTokenTTL, mailSender, testOTPSecret), tokens
 }
 
 func repoWith(users ...*User) *fakeRepository {
@@ -547,9 +571,12 @@ func TestRefreshPropagatesRepositoryErrors(t *testing.T) {
 
 func TestNewServiceRefreshTokenTTLValidation(t *testing.T) {
 	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
-	service := NewService(newFakeRepository(), tokens, 0)
+	service := NewService(newFakeRepository(), tokens, 0, mailer.LoggingMailer{}, testOTPSecret)
 	assert.Equal(t, defaultRefreshTokenTTL, service.RefreshTokenTTL())
-	assert.Panics(t, func() { NewService(newFakeRepository(), tokens, 500*time.Millisecond) })
+	assert.Panics(t, func() {
+		NewService(newFakeRepository(), tokens, 500*time.Millisecond, mailer.LoggingMailer{}, testOTPSecret)
+	})
+	assert.Panics(t, func() { NewService(newFakeRepository(), tokens, time.Hour, mailer.LoggingMailer{}, "short") })
 }
 
 func TestLogoutRevokesOnlyPresentedRefreshToken(t *testing.T) {
@@ -680,7 +707,8 @@ const testRegistrationPassword = "test-password-123"
 
 func TestRegisterMobileOnlyCreatesVolunteerWithoutEmail(t *testing.T) {
 	repo := newFakeRepository()
-	service, _ := newTestService(repo)
+	mailer := &fakeMailer{}
+	service, _ := newTestServiceWithMailer(repo, mailer)
 
 	resp, err := service.Register(context.Background(), RegisterRequest{Mobile: "9876543210", Password: testRegistrationPassword})
 	require.NoError(t, err)
@@ -694,16 +722,37 @@ func TestRegisterMobileOnlyCreatesVolunteerWithoutEmail(t *testing.T) {
 	assert.NotEqual(t, testRegistrationPassword, stored.PasswordHash)
 	assert.True(t, authpkg.VerifyPassword(stored.PasswordHash, testRegistrationPassword))
 	assert.True(t, repo.volunteersByUserID[stored.ID])
+	assert.Empty(t, mailer.messages)
+	assert.Empty(t, repo.verificationTokenHashes)
 }
 
-func TestRegisterRejectsEmailUntilVerificationShips(t *testing.T) {
+func TestRegisterWithEmailSendsVerificationEmail(t *testing.T) {
 	repo := newFakeRepository()
-	service, _ := newTestService(repo)
+	mailer := &fakeMailer{}
+	service, _ := newTestServiceWithMailer(repo, mailer)
 
-	_, err := service.Register(context.Background(), RegisterRequest{Email: "new@example.org", Mobile: "9876543210", Password: testRegistrationPassword})
-	require.ErrorIs(t, err, ErrEmailRegistrationDisabled)
-	assert.Equal(t, 400, apperror.HTTPStatus(err))
-	assert.Empty(t, repo.usersByID)
+	resp, err := service.Register(context.Background(), RegisterRequest{Email: "New@Example.ORG", Mobile: "9876543210", Password: testRegistrationPassword})
+	require.NoError(t, err)
+	require.NotNil(t, resp.Email)
+	assert.Equal(t, "new@example.org", *resp.Email)
+	assert.Nil(t, resp.VerifiedAt)
+	assert.True(t, repo.volunteersByUserID[1])
+
+	require.Len(t, mailer.messages, 1)
+	msg := mailer.messages[0]
+	assert.Equal(t, "new@example.org", msg.To)
+	var code string
+	for _, line := range strings.Split(msg.Body, "\n") {
+		if len(line) == 6 && strings.Trim(line, "0123456789") == "" {
+			code = line
+		}
+	}
+	require.NotEmpty(t, code, "email body should contain a 6-digit code:\n%s", msg.Body)
+	assert.Contains(t, msg.Body, "expires in 10 minutes")
+	assert.NotContains(t, msg.Body, "http")
+	require.Len(t, repo.verificationTokenHashes, 1)
+	assert.Equal(t, authpkg.HashOTP(testOTPSecret, "new@example.org", code), repo.verificationTokenHashes[0])
+	assert.NotEqual(t, code, repo.verificationTokenHashes[0])
 }
 
 func TestRegisterNormalizesFormattedMobile(t *testing.T) {

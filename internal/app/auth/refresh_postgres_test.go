@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
+	"github.com/techcollectiveassam/flood-response-api/internal/pkg/mailer"
 )
 
 // TestRefreshConcurrentRotationPostgres exercises rotation against a real,
@@ -51,7 +52,7 @@ func TestRefreshConcurrentRotationPostgres(t *testing.T) {
 		userID, authpkg.HashOpaqueToken(rawToken))
 	require.NoError(t, err)
 
-	service := NewService(NewRepository(pool), authpkg.NewTokenService(testJWTSecret, time.Minute), time.Hour)
+	service := NewService(NewRepository(pool), authpkg.NewTokenService(testJWTSecret, time.Minute), time.Hour, mailer.LoggingMailer{}, testOTPSecret)
 
 	var wg sync.WaitGroup
 	results := make([]*LoginResponse, 2)

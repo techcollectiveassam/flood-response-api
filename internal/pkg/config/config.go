@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ type Config struct {
 	Sos         SosConfig
 	Cors        CorsConfig
 	Auth        AuthConfig
+	Mailer      MailerConfig
 }
 
 type CorsConfig struct {
@@ -26,20 +26,29 @@ type CorsConfig struct {
 
 type AuthConfig struct {
 	JWTSecret       string
+	OTPSecret       string
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	SecureCookies   bool
-	// PublicURL is the frontend base URL used to build email links
-	// (e.g. https://app.example.org).
-	PublicURL string
-	// SMTP settings for account email (e.g. verification links). Empty
-	// SMTPHost means no SMTP server is configured and the auth module
-	// falls back to logging links instead of sending them.
-	SMTPHost     string
-	SMTPPort     int
-	SMTPUsername string
-	SMTPPassword string
-	SMTPFrom     string
+}
+
+// MailerType selects how outgoing email is delivered (MAILER_TYPE).
+type MailerType string
+
+const (
+	MailerLogging MailerType = "logging"
+	MailerSMTP    MailerType = "smtp"
+)
+
+// MailerConfig selects how outgoing email is delivered. The remaining
+// fields are used when Type is MailerSMTP.
+type MailerConfig struct {
+	Type     MailerType
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
 }
 
 type SosConfig struct {
@@ -98,6 +107,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	mailerConfig, err := loadMailerConfig()
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		Environment: valueOrDefault("APP_ENV", "development"),
 		Port:        valueOrDefault("PORT", "8080"),
@@ -107,6 +121,7 @@ func Load() (*Config, error) {
 		Sos:         sosConfig,
 		Cors:        loadCorsConfig(),
 		Auth:        authConfig,
+		Mailer:      mailerConfig,
 	}, nil
 }
 
@@ -117,6 +132,12 @@ func loadAuthConfig() (AuthConfig, error) {
 	}
 	if len(secret) < 32 {
 		return AuthConfig{}, fmt.Errorf("JWT_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
+	}
+	otpSecret := strings.TrimSpace(os.Getenv("OTP_SECRET"))
+	if otpSecret == "" {
+		return AuthConfig{}, fmt.Errorf("OTP_SECRET is required (generate with: openssl rand -hex 32)")
+	} else if len(otpSecret) < 32 {
+		return AuthConfig{}, fmt.Errorf("OTP_SECRET must be at least 32 characters (generate with: openssl rand -hex 32)")
 	}
 	ttl, err := durationValue("ACCESS_TOKEN_TTL", 15*time.Minute)
 	if err != nil {
@@ -132,47 +153,52 @@ func loadAuthConfig() (AuthConfig, error) {
 	if refreshTTL < time.Second {
 		return AuthConfig{}, fmt.Errorf("REFRESH_TOKEN_TTL must be at least 1s")
 	}
-	smtpPort, err := intValue("SMTP_PORT", 587, 1)
-	if err != nil {
-		return AuthConfig{}, err
-	}
-	if smtpPort > 65535 {
-		return AuthConfig{}, fmt.Errorf("SMTP_PORT must be at most 65535")
-	}
-
-	publicURL := strings.TrimRight(strings.TrimSpace(valueOrDefault("PUBLIC_URL", "http://localhost:3000")), "/")
-	if parsed, parseErr := url.Parse(publicURL); parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return AuthConfig{}, fmt.Errorf("PUBLIC_URL must be a valid http(s) URL")
-	}
-
-	environment := valueOrDefault("APP_ENV", "development")
-	smtpHost := strings.TrimSpace(os.Getenv("SMTP_HOST"))
-	smtpFrom := strings.TrimSpace(os.Getenv("SMTP_FROM"))
-	if environment != "development" {
-		// Without SMTP the log mailer would leak verification links into
-		// logs; fail loud instead.
-		if smtpHost == "" {
-			return AuthConfig{}, fmt.Errorf("SMTP_HOST is required outside development")
-		}
-		if smtpFrom == "" {
-			return AuthConfig{}, fmt.Errorf("SMTP_FROM is required outside development")
-		}
-	}
-	if smtpFrom == "" {
-		smtpFrom = "no-reply@flood-response-api"
-	}
-
 	return AuthConfig{
 		JWTSecret:       secret,
+		OTPSecret:       otpSecret,
 		AccessTokenTTL:  ttl,
 		RefreshTokenTTL: refreshTTL,
-		SecureCookies:   environment != "development",
-		PublicURL:       publicURL,
-		SMTPHost:        smtpHost,
-		SMTPPort:        smtpPort,
-		SMTPUsername:    strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
-		SMTPPassword:    os.Getenv("SMTP_PASSWORD"),
-		SMTPFrom:        smtpFrom,
+		SecureCookies:   valueOrDefault("APP_ENV", "development") != "development",
+	}, nil
+}
+
+func loadMailerConfig() (MailerConfig, error) {
+	port, err := intValue("SMTP_PORT", 587, 1)
+	if err != nil {
+		return MailerConfig{}, err
+	}
+	if port > 65535 {
+		return MailerConfig{}, fmt.Errorf("SMTP_PORT must be at most 65535")
+	}
+
+	mailerType := MailerType(strings.ToLower(strings.TrimSpace(valueOrDefault("MAILER_TYPE", string(MailerLogging)))))
+	if mailerType != MailerLogging && mailerType != MailerSMTP {
+		return MailerConfig{}, fmt.Errorf("MAILER_TYPE must be %q or %q", MailerLogging, MailerSMTP)
+	}
+	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	from := strings.TrimSpace(os.Getenv("SMTP_FROM"))
+	if mailerType == MailerSMTP {
+		if host == "" {
+			return MailerConfig{}, fmt.Errorf("SMTP_HOST is required when MAILER_TYPE=smtp")
+		}
+		if from == "" {
+			return MailerConfig{}, fmt.Errorf("SMTP_FROM is required when MAILER_TYPE=smtp")
+		}
+	} else if valueOrDefault("APP_ENV", "development") != "development" {
+		// The logging mailer would leak email links into logs; fail loud instead.
+		return MailerConfig{}, fmt.Errorf("MAILER_TYPE=smtp is required outside development")
+	}
+	if from == "" {
+		from = "no-reply@flood-response-api"
+	}
+
+	return MailerConfig{
+		Type:     mailerType,
+		Host:     host,
+		Port:     port,
+		Username: strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		Password: os.Getenv("SMTP_PASSWORD"),
+		From:     from,
 	}, nil
 }
 

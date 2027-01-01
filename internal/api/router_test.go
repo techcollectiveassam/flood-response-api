@@ -24,6 +24,7 @@ func newTestRouter(t *testing.T, allowedOrigins ...string) *gin.Engine {
 		Config: &config.Config{
 			Auth: config.AuthConfig{
 				JWTSecret:       "router-test-jwt-secret-for-tests-0123456789",
+				OTPSecret:       "router-test-otp-secret-for-tests-0123456789",
 				AccessTokenTTL:  time.Minute,
 				RefreshTokenTTL: time.Hour,
 			},

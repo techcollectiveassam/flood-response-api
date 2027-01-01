@@ -54,11 +54,8 @@ paths:
       description: |
         Public self-registration by mobile number. The mobile is normalized
         to its 10-digit form, so `+91 98765 43210`, `9876543210`, and
-        `09876543210` are the same account. Email is not accepted yet
-        (`email_registration_disabled`); the SMTP mailer is prepared but not
-        yet wired to registration — verification endpoints ship in a
-        following increment, and accepting an
-        email now would lock the account out of login. The account is always
+        `09876543210` are the same account. Email is optional; when supplied,
+        a verification email is sent after registration. The account is always
         created with the volunteer role only — a role or organization cannot
         be requested. No session is issued by registration. Unknown request
         fields are ignored.
@@ -87,7 +84,7 @@ paths:
             failed field validation (missing mobile, malformed email, or a
             password shorter than 12 / longer than 1024 characters);
             `invalid_mobile` when the mobile is not a valid Indian mobile
-            number; `email_registration_disabled` when an email is supplied.
+            number.
           content:
             application/json:
               schema:
