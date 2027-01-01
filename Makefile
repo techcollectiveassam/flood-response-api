@@ -1,4 +1,4 @@
-.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e
+.PHONY: migrate-up migrate-down migrate-status migrate-create migrate-reset db-up sqlc-generate docs-build bruno-local-env test test-bruno verify e2e mail-up mail-down
 
 # Load .env so MIGRATIONS_DIR etc. are available if needed locally
 ifneq (,$(wildcard .env))
@@ -18,6 +18,12 @@ app-up: ## Start the application with Air hot reload
 
 app-down: ## Stop the application and database
 	docker compose down
+
+mail-up: ## Start local SMTP capture server (Mailpit UI: http://localhost:8025)
+	docker compose --profile mail up -d mailpit
+
+mail-down: ## Stop local SMTP capture server
+	docker compose --profile mail rm -sf mailpit
 
 ## --- Debugging ---
 
