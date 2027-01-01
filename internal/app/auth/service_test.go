@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
@@ -37,6 +38,7 @@ type fakeRepository struct {
 	revokeRefreshErr    error
 	revokeUserErr       error
 	revokeUserCalls     []int64
+	revokeSessionErr    error
 
 	nextUserID         int64
 	volunteersByUserID map[int64]bool
@@ -100,9 +102,19 @@ func (f *fakeRepository) GetUserByID(_ context.Context, id int64) (*User, error)
 	return nil, ErrUserNotFound
 }
 
+func (f *fakeRepository) LockUserForUpdate(_ context.Context, userID int64) error {
+	if _, exists := f.usersByID[userID]; !exists {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 func (f *fakeRepository) CreateRefreshToken(_ context.Context, token *RefreshToken) error {
 	if f.createRefreshErr != nil {
 		return f.createRefreshErr
+	}
+	if token.SessionID == uuid.Nil {
+		token.SessionID = uuid.New()
 	}
 	f.nextRefreshTokenID++
 	token.ID = f.nextRefreshTokenID
@@ -186,6 +198,19 @@ func (f *fakeRepository) RevokeUserRefreshTokens(_ context.Context, userID int64
 	}
 	for _, token := range f.refreshTokensByID {
 		if token.UserID == userID && token.RevokedAt == nil {
+			revokedAt := time.Now()
+			token.RevokedAt = &revokedAt
+		}
+	}
+	return nil
+}
+
+func (f *fakeRepository) RevokeSessionRefreshTokens(_ context.Context, sessionID uuid.UUID) error {
+	if f.revokeSessionErr != nil {
+		return f.revokeSessionErr
+	}
+	for _, token := range f.refreshTokensByID {
+		if token.SessionID == sessionID && token.RevokedAt == nil {
 			revokedAt := time.Now()
 			token.RevokedAt = &revokedAt
 		}
@@ -615,14 +640,34 @@ func TestLogoutIsIdempotent(t *testing.T) {
 	assert.Empty(t, repo.revokeUserCalls)
 }
 
-func TestLogoutMapsConcurrentRevocationToSuccess(t *testing.T) {
-	user := newTestUser(t, nil)
-	repo := repoWith(user)
+func TestLogoutRevokesRotatedSessionButNotOtherSessions(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
 	service, _ := newTestService(repo)
-	seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
-	repo.revokeRefreshErr = ErrRefreshTokenNotFound
+	ctx := context.Background()
 
-	require.NoError(t, service.Logout(context.Background(), "valid-token"))
+	first, err := service.Login(ctx, LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	second, err := service.Login(ctx, LoginRequest{Email: "admin@example.org", Password: testPassword})
+	require.NoError(t, err)
+	rotated, err := service.Refresh(ctx, first.refreshToken)
+	require.NoError(t, err)
+
+	require.NoError(t, service.Logout(ctx, first.refreshToken))
+
+	revokedHashes := map[string]bool{
+		authpkg.HashOpaqueToken(first.refreshToken):   true,
+		authpkg.HashOpaqueToken(rotated.refreshToken): true,
+	}
+	secondHash := authpkg.HashOpaqueToken(second.refreshToken)
+	require.Len(t, repo.refreshTokensByID, 3)
+	for _, token := range repo.refreshTokensByID {
+		if token.TokenHash == secondHash {
+			assert.Nil(t, token.RevokedAt)
+			continue
+		}
+		assert.True(t, revokedHashes[token.TokenHash], "unexpected token hash")
+		assert.NotNil(t, token.RevokedAt)
+	}
 }
 
 func TestLogoutPropagatesRepositoryErrors(t *testing.T) {
@@ -638,10 +683,10 @@ func TestLogoutPropagatesRepositoryErrors(t *testing.T) {
 		assert.Equal(t, 500, apperror.HTTPStatus(err))
 	})
 
-	t.Run("revoke refresh token", func(t *testing.T) {
+	t.Run("revoke session refresh tokens", func(t *testing.T) {
 		repo := repoWith(user)
 		seedRefreshToken(t, repo, user.ID, "valid-token", time.Now().Add(time.Hour))
-		repo.revokeRefreshErr = errors.New("db down")
+		repo.revokeSessionErr = errors.New("db down")
 		service, _ := newTestService(repo)
 
 		err := service.Logout(context.Background(), "valid-token")

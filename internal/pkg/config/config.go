@@ -43,12 +43,13 @@ const (
 // MailerConfig selects how outgoing email is delivered. The remaining
 // fields are used when Type is MailerSMTP.
 type MailerConfig struct {
-	Type     MailerType
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
+	Type           MailerType
+	Host           string
+	Port           int
+	Username       string
+	Password       string
+	From           string
+	AllowPlaintext bool
 }
 
 type SosConfig struct {
@@ -192,13 +193,22 @@ func loadMailerConfig() (MailerConfig, error) {
 		from = "no-reply@flood-response-api"
 	}
 
+	allowPlaintext, err := boolValue("SMTP_ALLOW_PLAINTEXT", false)
+	if err != nil {
+		return MailerConfig{}, err
+	}
+	if allowPlaintext && valueOrDefault("APP_ENV", "development") != "development" {
+		return MailerConfig{}, fmt.Errorf("SMTP_ALLOW_PLAINTEXT is only allowed in development")
+	}
+
 	return MailerConfig{
-		Type:     mailerType,
-		Host:     host,
-		Port:     port,
-		Username: strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
-		Password: os.Getenv("SMTP_PASSWORD"),
-		From:     from,
+		Type:           mailerType,
+		Host:           host,
+		Port:           port,
+		Username:       strings.TrimSpace(os.Getenv("SMTP_USERNAME")),
+		Password:       os.Getenv("SMTP_PASSWORD"),
+		From:           from,
+		AllowPlaintext: allowPlaintext,
 	}, nil
 }
 
@@ -298,6 +308,16 @@ func listValue(key string) []string {
 	}
 
 	return values
+}
+
+func boolValue(key string, fallback bool) (bool, error) {
+	value := valueOrDefault(key, strconv.FormatBool(fallback))
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+
+	return parsed, nil
 }
 
 func intValue(key string, fallback, min int) (int, error) {

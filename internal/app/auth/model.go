@@ -1,6 +1,10 @@
 package auth
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 type User struct {
 	ID           int64
@@ -17,6 +21,7 @@ type User struct {
 type RefreshToken struct {
 	ID        int64
 	UserID    int64
+	SessionID uuid.UUID
 	TokenHash string
 	ExpiresAt time.Time
 	RevokedAt *time.Time

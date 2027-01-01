@@ -20,7 +20,7 @@ type Querier interface {
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error)
 	CreateOrganizationMembership(ctx context.Context, arg CreateOrganizationMembershipParams) (OrganizationMembership, error)
 	CreatePermission(ctx context.Context, arg CreatePermissionParams) (Permission, error)
-	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error)
+	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (CreateRefreshTokenRow, error)
 	CreateReliefRequest(ctx context.Context, arg CreateReliefRequestParams) (CreateReliefRequestRow, error)
 	CreateRole(ctx context.Context, arg CreateRoleParams) (Role, error)
 	CreateSOSRequest(ctx context.Context, arg CreateSOSRequestParams) (CreateSOSRequestRow, error)
@@ -41,7 +41,7 @@ type Querier interface {
 	GetOrganizationByID(ctx context.Context, id int64) (Organization, error)
 	GetOrganizationMembership(ctx context.Context, arg GetOrganizationMembershipParams) (OrganizationMembership, error)
 	GetPermissionByName(ctx context.Context, name string) (Permission, error)
-	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
+	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (GetRefreshTokenByHashRow, error)
 	GetReliefRequestByRefID(ctx context.Context, refID uuid.UUID) (GetReliefRequestByRefIDRow, error)
 	GetReliefRequestCategoryByCode(ctx context.Context, arg GetReliefRequestCategoryByCodeParams) (GetReliefRequestCategoryByCodeRow, error)
 	GetRoleByID(ctx context.Context, id int64) (Role, error)
@@ -77,10 +77,12 @@ type Querier interface {
 	ListUserPermissionNames(ctx context.Context, userID int64) ([]string, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	ListVolunteers(ctx context.Context) ([]Volunteer, error)
+	LockUserForUpdate(ctx context.Context, id int64) (int64, error)
 	MarkUserVerified(ctx context.Context, arg MarkUserVerifiedParams) (User, error)
 	RemoveOrganizationMembership(ctx context.Context, arg RemoveOrganizationMembershipParams) error
 	RemovePermissionFromRole(ctx context.Context, arg RemovePermissionFromRoleParams) error
-	RevokeRefreshToken(ctx context.Context, id int64) (RefreshToken, error)
+	RevokeRefreshToken(ctx context.Context, id int64) (RevokeRefreshTokenRow, error)
+	RevokeSessionRefreshTokens(ctx context.Context, sessionID uuid.UUID) error
 	RevokeUserRefreshTokens(ctx context.Context, userID int64) error
 	SetTenantMemberActive(ctx context.Context, arg SetTenantMemberActiveParams) (TenantMember, error)
 	SetVolunteerActive(ctx context.Context, arg SetVolunteerActiveParams) (Volunteer, error)

@@ -33,8 +33,9 @@ DECLARE
     user_email TEXT;
     user_verified_at TIMESTAMPTZ;
 BEGIN
+    -- FOR UPDATE serializes with non-key user updates that clear email/verified.
     SELECT email, verified_at INTO user_email, user_verified_at
-    FROM users WHERE id = NEW.user_id FOR KEY SHARE;
+    FROM users WHERE id = NEW.user_id FOR UPDATE;
 
     IF NOT FOUND THEN
         RETURN NEW;
@@ -93,7 +94,7 @@ ALTER TABLE users
     DROP CONSTRAINT IF EXISTS users_verified_by_not_self;
 
 ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ;
-UPDATE users SET email_verified_at = verified_at WHERE verified_via = 'email';
+UPDATE users SET email_verified_at = verified_at WHERE verified_via IN ('email', 'bootstrap');
 
 ALTER TABLE users DROP COLUMN verified_by;
 ALTER TABLE users DROP COLUMN verified_via;
@@ -110,7 +111,7 @@ AS $$
 DECLARE
     user_email TEXT;
 BEGIN
-    SELECT email INTO user_email FROM users WHERE id = NEW.user_id FOR KEY SHARE;
+    SELECT email INTO user_email FROM users WHERE id = NEW.user_id FOR UPDATE;
 
     IF NOT FOUND THEN
         RETURN NEW;

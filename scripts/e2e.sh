@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Refuse to run the Bruno suite when the target stack is production.
-APP_ENV_VALUE="${APP_ENV:-}"
-if [ -z "$APP_ENV_VALUE" ] && [ -f .env ]; then
-  APP_ENV_VALUE=$(grep -E '^APP_ENV=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
+# Refuse to run the Bruno suite when the app's effective configuration is
+# production. The app ignores the host shell and loads the mounted .env via
+# godotenv, so treat .env as authoritative and also reject a production override.
+FILE_APP_ENV=""
+if [ -f .env ]; then
+  FILE_APP_ENV=$(grep -E '^APP_ENV=' .env | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
 fi
-if [ "$APP_ENV_VALUE" = "production" ]; then
+if [ "${FILE_APP_ENV:-development}" = "production" ] || [ "${APP_ENV:-}" = "production" ]; then
   echo "error: refusing to run e2e with APP_ENV=production" >&2
   exit 1
 fi

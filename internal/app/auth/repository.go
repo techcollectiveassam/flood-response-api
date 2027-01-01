@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
@@ -22,10 +23,12 @@ type Repository interface {
 	GetUserByEmail(ctx context.Context, email string) (*User, error)
 	GetUserByMobile(ctx context.Context, mobile string) (*User, error)
 	GetUserByID(ctx context.Context, id int64) (*User, error)
+	LockUserForUpdate(ctx context.Context, userID int64) error
 	CreateRefreshToken(ctx context.Context, token *RefreshToken) error
 	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (*RefreshToken, error)
 	RevokeRefreshToken(ctx context.Context, id int64) error
 	RevokeUserRefreshTokens(ctx context.Context, userID int64) error
+	RevokeSessionRefreshTokens(ctx context.Context, sessionID uuid.UUID) error
 	CreateUser(ctx context.Context, user *User) error
 	CreateVolunteer(ctx context.Context, userID int64) error
 	CreateEmailVerificationToken(ctx context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error
@@ -94,9 +97,20 @@ func (r *PostgresRepository) GetUserByID(ctx context.Context, id int64) (*User, 
 	return userFromRow(row), nil
 }
 
+func (r *PostgresRepository) LockUserForUpdate(ctx context.Context, userID int64) error {
+	if _, err := r.queries.LockUserForUpdate(ctx, userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		return database.TranslateError(err)
+	}
+	return nil
+}
+
 func (r *PostgresRepository) CreateRefreshToken(ctx context.Context, token *RefreshToken) error {
 	row, err := r.queries.CreateRefreshToken(ctx, sqlcgen.CreateRefreshTokenParams{
 		UserID:    token.UserID,
+		SessionID: token.SessionID,
 		TokenHash: token.TokenHash,
 		ExpiresAt: token.ExpiresAt,
 	})
@@ -104,6 +118,7 @@ func (r *PostgresRepository) CreateRefreshToken(ctx context.Context, token *Refr
 		return database.TranslateError(err)
 	}
 	token.ID = row.ID
+	token.SessionID = row.SessionID
 	return nil
 }
 
@@ -118,6 +133,7 @@ func (r *PostgresRepository) GetRefreshTokenByHash(ctx context.Context, tokenHas
 	token := &RefreshToken{
 		ID:        row.ID,
 		UserID:    row.UserID,
+		SessionID: row.SessionID,
 		TokenHash: row.TokenHash,
 		ExpiresAt: row.ExpiresAt,
 	}
@@ -140,6 +156,10 @@ func (r *PostgresRepository) RevokeRefreshToken(ctx context.Context, id int64) e
 
 func (r *PostgresRepository) RevokeUserRefreshTokens(ctx context.Context, userID int64) error {
 	return database.TranslateError(r.queries.RevokeUserRefreshTokens(ctx, userID))
+}
+
+func (r *PostgresRepository) RevokeSessionRefreshTokens(ctx context.Context, sessionID uuid.UUID) error {
+	return database.TranslateError(r.queries.RevokeSessionRefreshTokens(ctx, sessionID))
 }
 
 func (r *PostgresRepository) CreateUser(ctx context.Context, user *User) error {

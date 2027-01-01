@@ -16,6 +16,9 @@ SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, upda
 FROM users
 WHERE id = $1;
 
+-- name: LockUserForUpdate :one
+SELECT id FROM users WHERE id = $1 FOR UPDATE;
+
 -- name: GetUserByEmail :one
 SELECT id, email, mobile, password_hash, is_active, deleted_at, created_at, updated_at, verified_at, verified_via, verified_by
 FROM users

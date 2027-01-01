@@ -154,6 +154,14 @@ paths:
           $ref: "#/components/responses/InvalidCredentials"
         "403":
           $ref: "#/components/responses/EmailNotVerified"
+        "415":
+          description: |
+            `Content-Type` is not `application/json`
+            (`unsupported_media_type`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "500":
           $ref: "#/components/responses/InternalError"
   /api/v1/auth/refresh:
@@ -1113,9 +1121,13 @@ components:
       description: |
         Public volunteer registration. `mobile` (Indian mobile number,
         normalized to 10 digits) and `password` (12–1024 characters, not all
-        whitespace) are required. Email registration is not accepted yet
-        (see the register endpoint description).
+        whitespace) are required. `email` is optional; when supplied, a
+        verification code is emailed to the address.
       properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
         mobile:
           type: string
           minLength: 10

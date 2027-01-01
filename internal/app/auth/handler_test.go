@@ -163,6 +163,28 @@ func TestLoginHandlerRejectsInvalidRequests(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, postLogin(router, `not-json`).Code)
 }
 
+func TestLoginHandlerRejectsNonJSONContentType(t *testing.T) {
+	router := newTestRouter(repoWith(newTestUser(t, nil)))
+
+	for _, contentType := range []string{"text/plain", "application/x-www-form-urlencoded", ""} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"admin@example.org","password":"correct-password"}`))
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code, contentType)
+		assert.Contains(t, rec.Body.String(), `"code":"unsupported_media_type"`)
+		assert.Nil(t, cookieFrom(rec, refreshTokenCookieName))
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"admin@example.org","password":"correct-password"}`))
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
 func TestLoginHandlerRejectsUnverifiedEmail(t *testing.T) {
 	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
 	router := newTestRouter(repoWith(user))

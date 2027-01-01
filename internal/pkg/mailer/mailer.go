@@ -15,11 +15,12 @@ import (
 func NewMailer(cfg config.MailerConfig) Mailer {
 	if cfg.Type == config.MailerSMTP {
 		return SMTPMailer{
-			Host:     cfg.Host,
-			Port:     cfg.Port,
-			Username: cfg.Username,
-			Password: cfg.Password,
-			From:     cfg.From,
+			Host:           cfg.Host,
+			Port:           cfg.Port,
+			Username:       cfg.Username,
+			Password:       cfg.Password,
+			From:           cfg.From,
+			AllowPlaintext: cfg.AllowPlaintext,
 		}
 	}
 	return LoggingMailer{}

@@ -257,6 +257,28 @@ func TestLoadReadsRefreshTokenTTLAndSecureCookies(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsSMTPPlaintextOnlyInDevelopment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("MAILER_TYPE", "smtp")
+	t.Setenv("SMTP_HOST", "mailpit")
+	t.Setenv("SMTP_FROM", "flood@example.org")
+	t.Setenv("SMTP_ALLOW_PLAINTEXT", "true")
+
+	configuration, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !configuration.Mailer.AllowPlaintext {
+		t.Error("Mailer.AllowPlaintext = false, want true in development")
+	}
+
+	t.Setenv("APP_ENV", "production")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_ALLOW_PLAINTEXT") {
+		t.Fatalf("Load() with SMTP_ALLOW_PLAINTEXT in production error = %v, want SMTP_ALLOW_PLAINTEXT error", err)
+	}
+}
+
 func TestLoadRejectsInvalidSMTPPort(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:password@db:5432/flood_response?sslmode=disable")
 

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	authpkg "github.com/techcollectiveassam/flood-response-api/internal/pkg/auth"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
@@ -188,7 +189,13 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse,
 		// A revoked token presented again is treated as replay (theft or
 		// reuse): revoke every session for the user.
 		logger.Warn("refresh failed", "reason", "refresh_token_reuse", "user_id", stored.UserID)
-		if err := s.repository.RevokeUserRefreshTokens(ctx, stored.UserID); err != nil {
+		err := s.repository.WithTx(ctx, func(repo Repository) error {
+			if err := repo.LockUserForUpdate(ctx, stored.UserID); err != nil {
+				return err
+			}
+			return repo.RevokeUserRefreshTokens(ctx, stored.UserID)
+		})
+		if err != nil {
 			logger.Error("refresh: revoke user refresh tokens", "error", err)
 		}
 		return nil, ErrInvalidRefreshToken
@@ -229,18 +236,22 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse,
 	}
 
 	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
+			return err
+		}
 		if err := repo.RevokeRefreshToken(ctx, stored.ID); err != nil {
 			return err
 		}
 		return repo.CreateRefreshToken(ctx, &RefreshToken{
 			UserID:    user.ID,
+			SessionID: stored.SessionID,
 			TokenHash: newTokenHash,
 			ExpiresAt: now.Add(s.refreshTokenTTL),
 		})
 	})
 	if err != nil {
-		if errors.Is(err, ErrRefreshTokenNotFound) {
-			// Another request rotated the same token concurrently.
+		if errors.Is(err, ErrRefreshTokenNotFound) || errors.Is(err, ErrUserNotFound) {
+			// Another request rotated or revoked the same token concurrently.
 			logger.Warn("refresh failed", "reason", "refresh_token_rotated", "user_id", stored.UserID)
 			return nil, ErrInvalidRefreshToken
 		}
@@ -252,12 +263,12 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (*LoginResponse,
 	return s.sessionResponse(accessToken, newRawToken), nil
 }
 
-// Logout revokes the presented refresh token, ending that session only.
-// It is idempotent: a missing, unknown, expired, or already-revoked token
-// is a success (a concurrent rotation or logout may have won the race, in
-// which case the token is already revoked). Unlike Refresh, presenting a
-// revoked token here does not trigger reuse mass-revocation: logout is a
-// deliberate call by the session holder, not a credential presentation.
+// Logout revokes every active token in the presented token's session,
+// including a replacement issued by an in-flight rotation. Other sessions
+// stay active. It is idempotent: a missing, unknown, expired, or already-
+// revoked token is a success. Unlike Refresh, presenting a revoked token
+// here does not trigger reuse mass-revocation: logout is a deliberate call
+// by the session holder, not a credential presentation.
 func (s *Service) Logout(ctx context.Context, rawToken string) error {
 	logger := logging.FromContext(ctx)
 
@@ -273,16 +284,17 @@ func (s *Service) Logout(ctx context.Context, rawToken string) error {
 		logger.Error("logout: lookup refresh token", "error", err)
 		return err
 	}
-	if stored.RevokedAt != nil {
-		return nil
-	}
-	if err := s.repository.RevokeRefreshToken(ctx, stored.ID); err != nil {
-		// NotFound: concurrently rotated, logged out, or expired at commit
-		// time — the token is unusable either way.
-		if errors.Is(err, ErrRefreshTokenNotFound) {
-			return nil
+	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.LockUserForUpdate(ctx, stored.UserID); err != nil {
+			if errors.Is(err, ErrUserNotFound) {
+				return nil
+			}
+			return err
 		}
-		logger.Error("logout: revoke refresh token", "error", err)
+		return repo.RevokeSessionRefreshTokens(ctx, stored.SessionID)
+	})
+	if err != nil {
+		logger.Error("logout: revoke session refresh tokens", "error", err)
 		return err
 	}
 
@@ -425,6 +437,7 @@ func (s *Service) issueSession(ctx context.Context, userID int64) (*LoginRespons
 	}
 	err = s.repository.CreateRefreshToken(ctx, &RefreshToken{
 		UserID:    userID,
+		SessionID: uuid.New(),
 		TokenHash: tokenHash,
 		ExpiresAt: time.Now().Add(s.refreshTokenTTL),
 	})

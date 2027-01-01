@@ -144,6 +144,7 @@ func TestRegisterPostgres(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE users SET email = '' WHERE id = $1`, privilegedID)
 	require.Error(t, err)
 
-	_, err = pool.Exec(ctx, `UPDATE users SET verified_at = NULL, verified_via = NULL WHERE id = $1`, privilegedID)
+	_, err = pool.Exec(ctx, `UPDATE users SET verified_at = NULL, verified_via = NULL, verified_by = NULL WHERE id = $1`, privilegedID)
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requires an email and a verified account")
 }

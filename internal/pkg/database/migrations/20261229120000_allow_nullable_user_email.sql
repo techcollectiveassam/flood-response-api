@@ -20,7 +20,8 @@ AS $$
 DECLARE
     user_email TEXT;
 BEGIN
-    SELECT email INTO user_email FROM users WHERE id = NEW.user_id FOR KEY SHARE;
+    -- FOR UPDATE serializes with non-key user updates that clear email.
+    SELECT email INTO user_email FROM users WHERE id = NEW.user_id FOR UPDATE;
 
     -- Missing user: let the foreign-key check report it (23503), not us.
     IF NOT FOUND THEN

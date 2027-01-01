@@ -15,16 +15,16 @@ import (
 const defaultSMTPTimeout = 15 * time.Second
 
 // SMTPMailer sends mail through a configured SMTP server (Mailpit locally, a
-// real relay in deployed environments).
-// shortcut: opportunistic STARTTLS only (upgrades when the server offers
-// it, otherwise continues in plain text) — require TLS for non-localhost
-// hosts when a real provider is chosen.
+// real relay in deployed environments). STARTTLS with certificate and hostname
+// validation is required unless AllowPlaintext is explicitly enabled for local
+// development.
 type SMTPMailer struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
+	Host           string
+	Port           int
+	Username       string
+	Password       string
+	From           string
+	AllowPlaintext bool
 	// Timeout bounds the whole conversation; zero means defaultSMTPTimeout.
 	Timeout time.Duration
 }
@@ -60,9 +60,11 @@ func (m SMTPMailer) Send(ctx context.Context, msg Message) error {
 	defer client.Close()
 
 	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: m.Host}); err != nil {
+		if err := client.StartTLS(&tls.Config{ServerName: m.Host, MinVersion: tls.VersionTLS12}); err != nil {
 			return fmt.Errorf("send email: %w", err)
 		}
+	} else if !m.AllowPlaintext {
+		return fmt.Errorf("send email: server does not support STARTTLS")
 	}
 	if m.Username != "" {
 		if err := client.Auth(smtp.PlainAuth("", m.Username, m.Password, m.Host)); err != nil {

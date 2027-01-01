@@ -63,6 +63,13 @@ func (h *Handler) Login(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
 
+	// Reject non-JSON form posts so cross-site forms cannot trigger login CSRF.
+	if c.ContentType() != "application/json" {
+		logger.Warn("login: unsupported content type", "content_type", c.ContentType())
+		response.Error(c, apperror.New(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json"))
+		return
+	}
+
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
 
 	var req LoginRequest

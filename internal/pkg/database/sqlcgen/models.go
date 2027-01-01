@@ -771,6 +771,7 @@ type RefreshToken struct {
 	ExpiresAt time.Time          `json:"expires_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt time.Time          `json:"created_at"`
+	SessionID uuid.UUID          `json:"session_id"`
 }
 
 type ReliefRequest struct {
