@@ -6,6 +6,11 @@ services:
       target: development
     ports:
       - "${APP_PORT:-8080}:8080"
+    # Shared/interpolated values only; app-specific secrets load from mounted .env.
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      APP_ENV: ${APP_ENV:-development}
+      PORT: "8080"
     volumes:
       - .:/app
       - go_module_cache:/go/pkg/mod
@@ -30,6 +35,11 @@ services:
     ports:
       - "${APP_PORT:-8080}:8080"
       - "${DEBUG_PORT:-40000}:40000"
+
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      APP_ENV: ${APP_ENV:-development}
+      PORT: "8080"
 
     volumes:
       - .:/app
