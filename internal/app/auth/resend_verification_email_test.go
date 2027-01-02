@@ -163,21 +163,38 @@ func seedVerificationTokens(repo *fakeRepository, userID int64, email string, co
 	}
 }
 
-func TestResendVerificationEmailCapReachedSkipsSilently(t *testing.T) {
-	repo := newFakeRepository()
-	sender := &fakeMailer{}
-	service, _ := newTestServiceWithMailer(repo, sender)
-	registerWithEmailCode(t, service, sender, "new@example.org")
+func TestResendVerificationEmailCapBoundary(t *testing.T) {
+	// 9 codes issued (registration's own + 8 seeded) → the 10th is allowed.
+	t.Run("below cap allows the 10th code", func(t *testing.T) {
+		repo := newFakeRepository()
+		sender := &fakeMailer{}
+		service, _ := newTestServiceWithMailer(repo, sender)
+		registerWithEmailCode(t, service, sender, "new@example.org")
 
-	// Retained codes inside the window (registration's own plus these)
-	// reach the cap: resend is a silent no-op with the generic outcome.
-	seedVerificationTokens(repo, 1, "new@example.org", maxVerificationCodesPerWindow, time.Now().Add(-time.Hour))
-	tokenCount := len(repo.verificationTokens)
+		seedVerificationTokens(repo, 1, "new@example.org", maxVerificationCodesPerWindow-2, time.Now().Add(-time.Hour))
+		require.Len(t, repo.verificationTokens, maxVerificationCodesPerWindow-1)
 
-	require.NoError(t, service.ResendVerificationEmail(context.Background(), "new@example.org"))
-	assert.Len(t, sender.messages, 1, "no new mail beyond registration")
-	assert.Len(t, repo.verificationTokens, tokenCount, "no new token issued")
-	assert.Nil(t, repo.verificationTokens[0].UsedAt, "active code is not invalidated when capped")
+		require.NoError(t, service.ResendVerificationEmail(context.Background(), "new@example.org"))
+		assert.Len(t, sender.messages, 2, "the 10th code is issued")
+		assert.Len(t, repo.verificationTokens, maxVerificationCodesPerWindow, "now at the cap")
+	})
+
+	// 10 codes issued (registration's own + 9 seeded) → the 11th is blocked.
+	t.Run("at cap blocks the 11th code", func(t *testing.T) {
+		repo := newFakeRepository()
+		sender := &fakeMailer{}
+		service, _ := newTestServiceWithMailer(repo, sender)
+		registerWithEmailCode(t, service, sender, "new@example.org")
+
+		seedVerificationTokens(repo, 1, "new@example.org", maxVerificationCodesPerWindow-1, time.Now().Add(-time.Hour))
+		tokenCount := len(repo.verificationTokens)
+		require.Equal(t, maxVerificationCodesPerWindow, tokenCount)
+
+		require.NoError(t, service.ResendVerificationEmail(context.Background(), "new@example.org"))
+		assert.Len(t, sender.messages, 1, "no new mail beyond registration")
+		assert.Len(t, repo.verificationTokens, tokenCount, "no new token issued")
+		assert.Nil(t, repo.verificationTokens[0].UsedAt, "active code is not invalidated when capped")
+	})
 }
 
 func TestResendVerificationEmailCapIgnoresTokensOutsideWindow(t *testing.T) {
@@ -210,7 +227,7 @@ func TestResendVerificationEmailRetriesOnTokenHashCollision(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestResendVerificationEmailReturnsConflictWhenGenerationsExhausted(t *testing.T) {
+func TestResendVerificationEmailStaysGenericWhenGenerationsExhausted(t *testing.T) {
 	repo := newFakeRepository()
 	sender := &fakeMailer{}
 	service, _ := newTestServiceWithMailer(repo, sender)
@@ -223,10 +240,9 @@ func TestResendVerificationEmailReturnsConflictWhenGenerationsExhausted(t *testi
 		ErrEmailVerificationTokenConflict,
 	}
 
-	err := service.ResendVerificationEmail(context.Background(), "new@example.org")
-	require.ErrorIs(t, err, ErrEmailVerificationTokenConflict)
-	assert.Equal(t, 409, apperror.HTTPStatus(err))
-	assert.Equal(t, "duplicate_record", apperror.Code(err))
+	// Collision retries exhausted: same generic outcome as any skipped
+	// resend (no 409, no account-state signal), and no email sent.
+	require.NoError(t, service.ResendVerificationEmail(context.Background(), "new@example.org"))
 	assert.Len(t, sender.messages, 1, "no mail sent when no code could be issued")
 }
 

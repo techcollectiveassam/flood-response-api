@@ -240,9 +240,10 @@ paths:
       responses:
         "202":
           description: |
-            Accepted. If an unverified account exists for this email and
-            no code was issued in the last minute, a new verification code
-            has been emailed to it.
+            Accepted. If an unverified account exists for this email, no
+            code was issued in the last minute, and the rolling 24-hour
+            cap has not been reached, a new verification code has been
+            emailed to it.
           content:
             application/json:
               schema:

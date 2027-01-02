@@ -322,26 +322,132 @@ func TestResendVerificationEmailPostgres(t *testing.T) {
 	// Unknown accounts are a silent no-op.
 	require.NoError(t, service.ResendVerificationEmail(ctx, "nobody@example.org"))
 
-	// Rolling cap: seed enough recent codes to reach it, age them all past
-	// the cooldown (but inside the window), and confirm resend issues no
-	// further code.
-	for i := 0; i < maxVerificationCodesPerWindow; i++ {
-		hash := authpkg.HashOTP(testOTPSecret, email, fmt.Sprintf("%06d", 100000+i))
-		require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, hash, time.Now().Add(time.Hour)))
+	// Rolling cap boundary against real SQL. The account already has 2
+	// retained codes (registration + resend), so seed up to the boundary:
+	// 9 total → the 10th is allowed; 10 total → the 11th is blocked.
+	// Age everything past the cooldown (but inside the window) first.
+	tokenCount := func() int {
+		var n int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM email_verification_tokens WHERE user_id = $1`, user.ID).Scan(&n))
+		return n
 	}
+	seedCodes := func(target int) {
+		for tokenCount() < target {
+			hash := authpkg.HashOTP(testOTPSecret, email, fmt.Sprintf("%06d", 100000+tokenCount()))
+			require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, hash, time.Now().Add(time.Hour)))
+		}
+		_, err := pool.Exec(ctx, `UPDATE email_verification_tokens SET created_at = now() - interval '2 minutes' WHERE user_id = $1`, user.ID)
+		require.NoError(t, err)
+	}
+
+	seedCodes(maxVerificationCodesPerWindow - 1)
+	require.Equal(t, maxVerificationCodesPerWindow-1, tokenCount())
+
+	require.NoError(t, service.ResendVerificationEmail(ctx, email))
+	assert.Equal(t, maxVerificationCodesPerWindow, tokenCount(), "the 10th code is issued")
+
 	_, err = pool.Exec(ctx, `UPDATE email_verification_tokens SET created_at = now() - interval '2 minutes' WHERE user_id = $1`, user.ID)
 	require.NoError(t, err)
 
-	var totalCount int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM email_verification_tokens WHERE user_id = $1`, user.ID).Scan(&totalCount)
-	require.NoError(t, err)
-
 	require.NoError(t, service.ResendVerificationEmail(ctx, email))
+	assert.Equal(t, maxVerificationCodesPerWindow, tokenCount(), "cap reached: the 11th code is not issued")
+}
 
-	var afterCount int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM email_verification_tokens WHERE user_id = $1`, user.ID).Scan(&afterCount)
+// TestCreateEmailVerificationTokenDuplicatePostgres checks the repository's
+// mapping of the token_hash unique violation (same email + code ⇒ same
+// HMAC) to ErrEmailVerificationTokenConflict, which drives resend's retry.
+func TestCreateEmailVerificationTokenDuplicatePostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
-	assert.Equal(t, totalCount, afterCount, "cap reached: no further code may be issued")
+	t.Cleanup(pool.Close)
+
+	repo := NewRepository(pool)
+
+	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+900)
+	email := fmt.Sprintf("duplicate-hash-%s@example.org", mobile)
+	user := &User{Email: email, Mobile: mobile, PasswordHash: "x"}
+	require.NoError(t, repo.CreateUser(ctx, user))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	hash := authpkg.HashOTP(testOTPSecret, email, "123456")
+	require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, hash, time.Now().Add(time.Hour)))
+
+	err = repo.CreateEmailVerificationToken(ctx, user.ID, email, hash, time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, ErrEmailVerificationTokenConflict, "duplicate token_hash must map to the retry sentinel")
+}
+
+// TestVerifyEmailExpiresDuringLockWaitPostgres checks consume-time expiry:
+// a code that expires while the request waits on the user row lock must be
+// rejected, and not consumed (used_at stays NULL).
+func TestVerifyEmailExpiresDuringLockWaitPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	repo := NewRepository(pool)
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(repo, tokens, time.Hour, mailer.LoggingMailer{}, testOTPSecret)
+
+	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+950)
+	email := fmt.Sprintf("expiring-%s@example.org", mobile)
+	_, err = service.Register(ctx, RegisterRequest{Email: email, Mobile: mobile, Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	user, err := repo.GetUserByMobile(ctx, mobile)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM volunteers WHERE user_id = $1`, user.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	// Token expires shortly after the request's pre-check passes; the lock
+	// wait pushes consumption past the deadline.
+	const code = "123456"
+	tokenHash := authpkg.HashOTP(testOTPSecret, email, code)
+	require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, tokenHash, time.Now().Add(300*time.Millisecond)))
+
+	holder, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer holder.Rollback(context.Background())
+	var lockedID int64
+	require.NoError(t, holder.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, user.ID).Scan(&lockedID))
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := service.VerifyEmail(ctx, VerifyEmailRequest{Email: email, Code: code})
+		result <- err
+	}()
+	// Let the request pass its pre-check and block on the lock, then wait
+	// until the code is actually expired before releasing.
+	time.Sleep(600 * time.Millisecond)
+	require.NoError(t, holder.Commit(ctx))
+
+	err = <-result
+	require.ErrorIs(t, err, ErrInvalidVerificationCode, "an expired code must not be consumed after a lock wait")
+
+	var usedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT used_at FROM email_verification_tokens WHERE token_hash = $1`, tokenHash).Scan(&usedAt)
+	require.NoError(t, err)
+	assert.Nil(t, usedAt, "expired token must remain unconsumed")
+
+	var verifiedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT verified_at FROM users WHERE id = $1`, user.ID).Scan(&verifiedAt)
+	require.NoError(t, err)
+	assert.Nil(t, verifiedAt)
 }
 
 // TestVerifyEmailConcurrentPostgres races two redemptions of the same code:

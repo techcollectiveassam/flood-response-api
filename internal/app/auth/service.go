@@ -601,6 +601,10 @@ func (s *Service) ResendVerificationEmail(ctx context.Context, email string) err
 			logger.Warn("resend verification email: generated code collided with a retained code, regenerating", "user_id", user.ID)
 			continue
 		}
+		if errors.Is(err, ErrEmailVerificationTokenConflict) {
+			logger.Error("resend verification email: hash collisions exhausted generations", "user_id", user.ID)
+			return nil
+		}
 		logger.Error("resend verification email: issue verification code", "error", err)
 		return err
 	}
