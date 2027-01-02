@@ -65,6 +65,26 @@ func (r *VerifyEmailRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ResendVerificationEmailRequest struct {
+	Email string `json:"email" binding:"required,email,max=255"`
+}
+
+func (r *ResendVerificationEmailRequest) UnmarshalJSON(data []byte) error {
+	type resendVerificationEmailRequestAlias ResendVerificationEmailRequest
+	aux := &struct {
+		*resendVerificationEmailRequestAlias
+	}{resendVerificationEmailRequestAlias: (*resendVerificationEmailRequestAlias)(r)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	r.Email, _ = normalizeIdentifiers(r.Email, "")
+	return nil
+}
+
+type ResendVerificationEmailResponse struct {
+	Message string `json:"message"`
+}
+
 type LoginResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`

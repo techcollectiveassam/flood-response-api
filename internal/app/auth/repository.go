@@ -35,6 +35,8 @@ type Repository interface {
 	CreateVolunteer(ctx context.Context, userID int64) error
 	CreateEmailVerificationToken(ctx context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error
 	GetLatestActiveEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error)
+	GetLatestEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error)
+	InvalidateEmailVerificationTokens(ctx context.Context, userID int64, email string) error
 	RecordFailedEmailVerificationAttempt(ctx context.Context, tokenID int64) error
 	UseEmailVerificationToken(ctx context.Context, tokenID int64) error
 	MarkUserVerified(ctx context.Context, userID int64) (*User, error)
@@ -221,6 +223,30 @@ func (r *PostgresRepository) GetLatestActiveEmailVerificationToken(ctx context.C
 		return nil, database.TranslateError(err)
 	}
 	return emailVerificationTokenFromRow(row), nil
+}
+
+func (r *PostgresRepository) GetLatestEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error) {
+	row, err := r.queries.GetLatestEmailVerificationToken(ctx, sqlcgen.GetLatestEmailVerificationTokenParams{
+		UserID:  &userID,
+		Email:   email,
+		Purpose: sqlcgen.EmailVerificationPurposeRegistration,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrEmailVerificationTokenNotFound
+		}
+		return nil, database.TranslateError(err)
+	}
+	return emailVerificationTokenFromRow(row), nil
+}
+
+func (r *PostgresRepository) InvalidateEmailVerificationTokens(ctx context.Context, userID int64, email string) error {
+	err := r.queries.InvalidateEmailVerificationTokens(ctx, sqlcgen.InvalidateEmailVerificationTokensParams{
+		UserID:  &userID,
+		Email:   email,
+		Purpose: sqlcgen.EmailVerificationPurposeRegistration,
+	})
+	return database.TranslateError(err)
 }
 
 // RecordFailedEmailVerificationAttempt increments the token's attempt

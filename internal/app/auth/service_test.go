@@ -213,6 +213,27 @@ func (f *fakeRepository) GetLatestActiveEmailVerificationToken(_ context.Context
 	return nil, ErrEmailVerificationTokenNotFound
 }
 
+func (f *fakeRepository) GetLatestEmailVerificationToken(_ context.Context, userID int64, email string) (*EmailVerificationToken, error) {
+	for i := len(f.verificationTokens) - 1; i >= 0; i-- {
+		token := f.verificationTokens[i]
+		if token.UserID != nil && *token.UserID == userID && token.Email == email {
+			copied := *token
+			return &copied, nil
+		}
+	}
+	return nil, ErrEmailVerificationTokenNotFound
+}
+
+func (f *fakeRepository) InvalidateEmailVerificationTokens(_ context.Context, userID int64, email string) error {
+	now := time.Now()
+	for _, token := range f.verificationTokens {
+		if token.UserID != nil && *token.UserID == userID && token.Email == email && token.UsedAt == nil {
+			token.UsedAt = &now
+		}
+	}
+	return nil
+}
+
 func (f *fakeRepository) RecordFailedEmailVerificationAttempt(_ context.Context, tokenID int64) error {
 	for _, token := range f.verificationTokens {
 		if token.ID == tokenID && token.UsedAt == nil {

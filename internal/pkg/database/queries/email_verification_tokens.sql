@@ -40,6 +40,23 @@ WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
+-- name: GetLatestEmailVerificationToken :one
+SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: InvalidateEmailVerificationTokens :exec
+UPDATE email_verification_tokens
+SET used_at = CURRENT_TIMESTAMP
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND used_at IS NULL;
+
 -- name: RecordFailedEmailVerificationAttempt :one
 UPDATE email_verification_tokens
 SET attempts = attempts + 1,

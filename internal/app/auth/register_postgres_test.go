@@ -256,6 +256,73 @@ func TestVerifyEmailPostgres(t *testing.T) {
 	assert.Nil(t, burnVerifiedAt)
 }
 
+// TestResendVerificationEmailPostgres exercises resend against a real
+// migrated Postgres: previous code invalidated, exactly one active code,
+// and the cooldown making an immediate second resend a no-op.
+func TestResendVerificationEmailPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	repo := NewRepository(pool)
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(repo, tokens, time.Hour, mailer.LoggingMailer{}, testOTPSecret)
+
+	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+700)
+	email := fmt.Sprintf("resend-%s@example.org", mobile)
+	_, err = service.Register(ctx, RegisterRequest{Email: email, Mobile: mobile, Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	user, err := repo.GetUserByMobile(ctx, mobile)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM volunteers WHERE user_id = $1`, user.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	activeTokenID := func() int64 {
+		var id int64
+		err := pool.QueryRow(ctx,
+			`SELECT id FROM email_verification_tokens WHERE user_id = $1 AND used_at IS NULL AND expires_at > now()`, user.ID).Scan(&id)
+		require.NoError(t, err)
+		return id
+	}
+
+	// Age the registration code past the cooldown, then resend.
+	_, err = pool.Exec(ctx, `UPDATE email_verification_tokens SET created_at = now() - interval '2 minutes' WHERE user_id = $1`, user.ID)
+	require.NoError(t, err)
+	registrationTokenID := activeTokenID()
+
+	require.NoError(t, service.ResendVerificationEmail(ctx, email))
+
+	var activeCount int
+	err = pool.QueryRow(ctx,
+		`SELECT count(*) FROM email_verification_tokens WHERE user_id = $1 AND used_at IS NULL AND expires_at > now()`, user.ID).Scan(&activeCount)
+	require.NoError(t, err)
+	assert.Equal(t, 1, activeCount, "exactly one active code after resend")
+
+	var invalidated bool
+	err = pool.QueryRow(ctx, `SELECT used_at IS NOT NULL FROM email_verification_tokens WHERE id = $1`, registrationTokenID).Scan(&invalidated)
+	require.NoError(t, err)
+	assert.True(t, invalidated, "registration code must be invalidated by resend")
+
+	resentTokenID := activeTokenID()
+	assert.NotEqual(t, registrationTokenID, resentTokenID)
+
+	// Immediate second resend hits the cooldown: same active token.
+	require.NoError(t, service.ResendVerificationEmail(ctx, email))
+	assert.Equal(t, resentTokenID, activeTokenID())
+
+	// Unknown accounts are a silent no-op.
+	require.NoError(t, service.ResendVerificationEmail(ctx, "nobody@example.org"))
+}
+
 func TestPrivilegedMembershipConcurrencyPostgres(t *testing.T) {
 	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
 	if dsn == "" {

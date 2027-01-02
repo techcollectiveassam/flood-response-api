@@ -122,6 +122,59 @@ func (q *Queries) GetLatestActiveEmailVerificationToken(ctx context.Context, arg
 	return i, err
 }
 
+const getLatestEmailVerificationToken = `-- name: GetLatestEmailVerificationToken :one
+SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestEmailVerificationTokenParams struct {
+	UserID  *int64                   `json:"user_id"`
+	Email   string                   `json:"email"`
+	Purpose EmailVerificationPurpose `json:"purpose"`
+}
+
+func (q *Queries) GetLatestEmailVerificationToken(ctx context.Context, arg GetLatestEmailVerificationTokenParams) (EmailVerificationToken, error) {
+	row := q.db.QueryRow(ctx, getLatestEmailVerificationToken, arg.UserID, arg.Email, arg.Purpose)
+	var i EmailVerificationToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Email,
+		&i.Purpose,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const invalidateEmailVerificationTokens = `-- name: InvalidateEmailVerificationTokens :exec
+UPDATE email_verification_tokens
+SET used_at = CURRENT_TIMESTAMP
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND used_at IS NULL
+`
+
+type InvalidateEmailVerificationTokensParams struct {
+	UserID  *int64                   `json:"user_id"`
+	Email   string                   `json:"email"`
+	Purpose EmailVerificationPurpose `json:"purpose"`
+}
+
+func (q *Queries) InvalidateEmailVerificationTokens(ctx context.Context, arg InvalidateEmailVerificationTokensParams) error {
+	_, err := q.db.Exec(ctx, invalidateEmailVerificationTokens, arg.UserID, arg.Email, arg.Purpose)
+	return err
+}
+
 const recordFailedEmailVerificationAttempt = `-- name: RecordFailedEmailVerificationAttempt :one
 UPDATE email_verification_tokens
 SET attempts = attempts + 1,

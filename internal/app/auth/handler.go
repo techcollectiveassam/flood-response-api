@@ -172,6 +172,34 @@ func (h *Handler) VerifyEmail(c *gin.Context) {
 	response.Data(c, http.StatusOK, result)
 }
 
+const resendVerificationEmailMessage = "If an unverified account exists for this email, a new verification code has been sent."
+
+func (h *Handler) ResendVerificationEmail(c *gin.Context) {
+	logger := logging.FromContext(c.Request.Context())
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
+
+	var req ResendVerificationEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Warn("resend verification email: invalid request body", "error", err)
+		response.Error(c, apperror.BadRequest("invalid_request_body", validation.MessageValidationFailed).WithDetails(validation.Details(err)))
+		return
+	}
+
+	// 202 with the same generic message whether a code was actually sent,
+	// the account is unknown/verified/inactive, or the cooldown skipped
+	// this request. Status and body never reveal account state; response
+	// timing still can, because an eligible account sends mail inline.
+	if err := h.service.ResendVerificationEmail(c.Request.Context(), req.Email); err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Data(c, http.StatusAccepted, ResendVerificationEmailResponse{Message: resendVerificationEmailMessage})
+}
+
 func (h *Handler) GetCurrentUser(c *gin.Context) {
 	principal, ok := authpkg.FromGinContext(c)
 	if !ok {

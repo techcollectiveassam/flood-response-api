@@ -178,8 +178,8 @@ paths:
         attempt-burned code, and already-verified accounts — returns the
         same `invalid_verification_code` error so the endpoint is not an
         account-existence oracle. A wrong code counts against the issued
-        code; after 5 failed attempts the code is burned and a new one must
-        be requested.
+        code; after 5 failed attempts the code is burned and a new one can
+        be requested via `resend-verification-email`.
       requestBody:
         required: true
         content:
@@ -206,6 +206,50 @@ paths:
             that is not exactly 6 characters);
             `invalid_verification_code` for every redemption failure
             (unknown account, wrong, expired, used, or burned code).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/auth/resend-verification-email:
+    post:
+      tags: [auth]
+      operationId: resendVerificationEmail
+      summary: Resend the email verification code
+      description: |
+        Issues a fresh 6-digit verification code for the account with this
+        email and invalidates every previous unused code. The response is
+        always the same generic `202` message — whether the account
+        exists, is already verified, is inactive, or a code was issued
+        within the last minute (cooldown) — so the status and body cannot
+        be used to enumerate accounts (response timing may differ when a
+        code is actually sent).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResendVerificationEmailRequest"
+            examples:
+              resendCode:
+                summary: Resend the code to the registered email
+                value:
+                  email: volunteer@example.org
+      responses:
+        "202":
+          description: |
+            Accepted. If an unverified account exists for this email and
+            no code was issued in the last minute, a new verification code
+            has been emailed to it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResendVerificationEmailData"
+        "400":
+          description: |
+            Invalid request (`invalid_request_body` for malformed JSON or
+            a missing/malformed email).
           content:
             application/json:
               schema:
@@ -1203,6 +1247,31 @@ components:
           maxLength: 6
           description: The 6-digit code from the verification email
           example: "123456"
+    ResendVerificationEmailRequest:
+      type: object
+      required: [email]
+      description: |
+        Requests a fresh verification code. The response never reveals
+        whether an unverified account exists for the address.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+    ResendVerificationEmailMessage:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: If an unverified account exists for this email, a new verification code has been sent.
+      additionalProperties: false
+    ResendVerificationEmailData:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/ResendVerificationEmailMessage"
     LoginToken:
       type: object
       required: [access_token, token_type, expires_in]
