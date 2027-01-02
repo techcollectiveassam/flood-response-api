@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"math"
 	"net/http"
@@ -30,6 +31,7 @@ var (
 	ErrInvalidMobile                  = apperror.BadRequest("invalid_mobile", "invalid mobile number")
 	ErrTooManyConcurrentRegistrations = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_registrations", "too many concurrent registration attempts")
 	ErrTooManyConcurrentLogins        = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
+	ErrInvalidVerificationCode        = apperror.BadRequest("invalid_verification_code", "invalid or expired verification code")
 )
 
 // maxConcurrentVerifications bounds simultaneous Argon2id derivations
@@ -40,6 +42,16 @@ const maxConcurrentVerifications = 4
 const defaultRefreshTokenTTL = 7 * 24 * time.Hour
 
 const emailVerificationCodeTTL = 10 * time.Minute
+
+const maxVerificationAttempts = 5
+
+const verificationResendCooldown = time.Minute
+
+const maxVerificationCodesPerWindow = 10
+
+const verificationCodeWindow = 24 * time.Hour
+
+const maxVerificationCodeGenerations = 3
 
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
@@ -415,6 +427,210 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 
 	logger.Info("registration succeeded", "user_id", user.ID)
 	return &MeResponse{Email: database.NullableString(user.Email), Mobile: user.Mobile, VerifiedAt: user.VerifiedAt, VerifiedVia: user.VerifiedVia}, nil
+}
+
+// VerifyEmail redeems the 6-digit code emailed at registration. Knowing
+// the code proves control of the email address it was issued for (the HMAC
+// is bound to that address), so no session is required or issued: on
+// success the account is stamped verified_via=email (first verification
+// wins via the conditional SQL; an account verified by another method in
+// the meantime fails generically like every other redemption failure)
+// and the caller can simply log in.
+func (s *Service) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (*MeResponse, error) {
+	logger := logging.FromContext(ctx)
+
+	email, _ := normalizeIdentifiers(req.Email, "")
+	code := strings.TrimSpace(req.Code)
+	if email == "" || !isSixDigitCode(code) {
+		logger.Warn("verify email failed", "reason", "malformed_request")
+		return nil, ErrInvalidVerificationCode
+	}
+
+	user, err := s.repository.GetUserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			logger.Warn("verify email failed", "reason", "unknown_account")
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: lookup user", "error", err)
+		return nil, err
+	}
+	if !user.IsActive || user.DeletedAt != nil || user.VerifiedAt != nil {
+		logger.Warn("verify email failed", "reason", "account_not_verifiable", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	token, err := s.repository.GetLatestActiveEmailVerificationToken(ctx, user.ID, email)
+	if err != nil {
+		if errors.Is(err, ErrEmailVerificationTokenNotFound) {
+			logger.Warn("verify email failed", "reason", "no_active_code", "user_id", user.ID)
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: lookup verification token", "error", err)
+		return nil, err
+	}
+	if !token.ExpiresAt.After(time.Now()) {
+		logger.Warn("verify email failed", "reason", "code_expired", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	computed := authpkg.HashOTP(s.otpSecret, email, code)
+	if subtle.ConstantTimeCompare([]byte(computed), []byte(token.TokenHash)) != 1 {
+		if err := s.repository.RecordFailedEmailVerificationAttempt(ctx, token.ID); err != nil && !errors.Is(err, ErrEmailVerificationTokenNotFound) {
+			logger.Error("verify email: record failed attempt", "error", err)
+		}
+		logger.Warn("verify email failed", "reason", "wrong_code", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	var verified *User
+	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
+			return err
+		}
+		// Single-use consume re-checks expiry/unused atomically: a code
+		// burned by concurrent guesses lands here and fails.
+		if err := repo.UseEmailVerificationToken(ctx, token.ID); err != nil {
+			return err
+		}
+		stamped, err := repo.MarkUserVerified(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		verified = stamped
+		return nil
+	})
+	if err != nil {
+		// ErrUserAlreadyVerified: the account was verified by another
+		// method between the pre-check and the lock. Report the same
+		// generic failure as every other redemption failure so the
+		// already-verified outcome never depends on timing.
+		if errors.Is(err, ErrEmailVerificationTokenNotFound) || errors.Is(err, ErrUserAlreadyVerified) {
+			logger.Warn("verify email failed", "reason", "code_no_longer_active", "user_id", user.ID)
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: mark user verified", "error", err)
+		return nil, err
+	}
+
+	logger.Info("email verified", "user_id", user.ID)
+	return &MeResponse{
+		Email:       database.NullableString(verified.Email),
+		Mobile:      verified.Mobile,
+		VerifiedAt:  verified.VerifiedAt,
+		VerifiedVia: verified.VerifiedVia,
+	}, nil
+}
+
+func (s *Service) ResendVerificationEmail(ctx context.Context, email string) error {
+	logger := logging.FromContext(ctx)
+
+	email, _ = normalizeIdentifiers(email, "")
+	if email == "" {
+		return nil
+	}
+
+	user, err := s.repository.GetUserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			logger.Warn("resend verification email skipped", "reason", "unknown_account")
+			return nil
+		}
+		logger.Error("resend verification email: lookup user", "error", err)
+		return err
+	}
+
+	var send bool
+	var storedEmail string
+	var code string
+	for generation := 0; generation < maxVerificationCodeGenerations; generation++ {
+		code, err = authpkg.NewOTPCode()
+		if err != nil {
+			logger.Error("resend verification email: generate verification code", "error", err)
+			return apperror.Internal("verification_code_failed", "failed to generate verification code", err)
+		}
+		codeHash := authpkg.HashOTP(s.otpSecret, email, code)
+		now := time.Now()
+		send = false
+
+		err = s.repository.WithTx(ctx, func(repo Repository) error {
+			if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
+				return err
+			}
+			current, err := repo.GetUserByID(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			if !current.IsActive || current.DeletedAt != nil || current.VerifiedAt != nil || current.Email == "" {
+				logger.Warn("resend verification email skipped", "reason", "account_not_verifiable", "user_id", user.ID)
+				return nil
+			}
+			storedEmail = current.Email
+
+			latest, err := repo.GetLatestEmailVerificationToken(ctx, user.ID, storedEmail)
+			if err == nil && latest.CreatedAt.After(now.Add(-verificationResendCooldown)) {
+				logger.Warn("resend verification email skipped", "reason", "cooldown", "user_id", user.ID)
+				return nil
+			}
+			if err != nil && !errors.Is(err, ErrEmailVerificationTokenNotFound) {
+				return err
+			}
+
+			count, err := repo.CountEmailVerificationTokensSince(ctx, user.ID, storedEmail, now.Add(-verificationCodeWindow))
+			if err != nil {
+				return err
+			}
+			if count >= maxVerificationCodesPerWindow {
+				logger.Warn("resend verification email skipped", "reason", "cap_reached", "user_id", user.ID)
+				return nil
+			}
+
+			if err := repo.InvalidateEmailVerificationTokens(ctx, user.ID, storedEmail); err != nil {
+				return err
+			}
+			if err := repo.CreateEmailVerificationToken(ctx, user.ID, storedEmail, codeHash, now.Add(emailVerificationCodeTTL)); err != nil {
+				return err
+			}
+			send = true
+			return nil
+		})
+		if err == nil {
+			break
+		}
+		if errors.Is(err, ErrEmailVerificationTokenConflict) && generation < maxVerificationCodeGenerations-1 {
+			logger.Warn("resend verification email: generated code collided with a retained code, regenerating", "user_id", user.ID)
+			continue
+		}
+		if errors.Is(err, ErrEmailVerificationTokenConflict) {
+			logger.Error("resend verification email: hash collisions exhausted generations", "user_id", user.ID)
+			return nil
+		}
+		logger.Error("resend verification email: issue verification code", "error", err)
+		return err
+	}
+
+	if send {
+		// WithoutCancel: the new code is already committed, so a client
+		// disconnect must not abort delivery (the mailer deadlines bound it).
+		if err := s.mailer.Send(context.WithoutCancel(ctx), verificationEmail(storedEmail, code, emailVerificationCodeTTL)); err != nil {
+			logger.Error("resend verification email: send verification email", "error", err)
+		} else {
+			logger.Info("verification email re-sent", "user_id", user.ID)
+		}
+	}
+	return nil
+}
+
+func isSixDigitCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {

@@ -10,6 +10,34 @@ import (
 	"time"
 )
 
+const countEmailVerificationTokensSince = `-- name: CountEmailVerificationTokensSince :one
+SELECT count(*)
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND created_at >= $4
+`
+
+type CountEmailVerificationTokensSinceParams struct {
+	UserID    *int64                   `json:"user_id"`
+	Email     string                   `json:"email"`
+	Purpose   EmailVerificationPurpose `json:"purpose"`
+	CreatedAt time.Time                `json:"created_at"`
+}
+
+func (q *Queries) CountEmailVerificationTokensSince(ctx context.Context, arg CountEmailVerificationTokensSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEmailVerificationTokensSince,
+		arg.UserID,
+		arg.Email,
+		arg.Purpose,
+		arg.CreatedAt,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createEmailVerificationToken = `-- name: CreateEmailVerificationToken :one
 INSERT INTO email_verification_tokens (
     user_id,
@@ -25,7 +53,7 @@ VALUES (
     $4,
     $5
 )
-RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at
+RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
 `
 
 type CreateEmailVerificationTokenParams struct {
@@ -54,12 +82,13 @@ func (q *Queries) CreateEmailVerificationToken(ctx context.Context, arg CreateEm
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }
 
 const getEmailVerificationTokenByHashAndPurpose = `-- name: GetEmailVerificationTokenByHashAndPurpose :one
-SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at
+SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
 FROM email_verification_tokens
 WHERE token_hash = $1
   AND purpose = $2
@@ -82,6 +111,125 @@ func (q *Queries) GetEmailVerificationTokenByHashAndPurpose(ctx context.Context,
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const getLatestActiveEmailVerificationToken = `-- name: GetLatestActiveEmailVerificationToken :one
+SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND used_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestActiveEmailVerificationTokenParams struct {
+	UserID  *int64                   `json:"user_id"`
+	Email   string                   `json:"email"`
+	Purpose EmailVerificationPurpose `json:"purpose"`
+}
+
+func (q *Queries) GetLatestActiveEmailVerificationToken(ctx context.Context, arg GetLatestActiveEmailVerificationTokenParams) (EmailVerificationToken, error) {
+	row := q.db.QueryRow(ctx, getLatestActiveEmailVerificationToken, arg.UserID, arg.Email, arg.Purpose)
+	var i EmailVerificationToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Email,
+		&i.Purpose,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const getLatestEmailVerificationToken = `-- name: GetLatestEmailVerificationToken :one
+SELECT id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestEmailVerificationTokenParams struct {
+	UserID  *int64                   `json:"user_id"`
+	Email   string                   `json:"email"`
+	Purpose EmailVerificationPurpose `json:"purpose"`
+}
+
+func (q *Queries) GetLatestEmailVerificationToken(ctx context.Context, arg GetLatestEmailVerificationTokenParams) (EmailVerificationToken, error) {
+	row := q.db.QueryRow(ctx, getLatestEmailVerificationToken, arg.UserID, arg.Email, arg.Purpose)
+	var i EmailVerificationToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Email,
+		&i.Purpose,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const invalidateEmailVerificationTokens = `-- name: InvalidateEmailVerificationTokens :exec
+UPDATE email_verification_tokens
+SET used_at = CURRENT_TIMESTAMP
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND used_at IS NULL
+`
+
+type InvalidateEmailVerificationTokensParams struct {
+	UserID  *int64                   `json:"user_id"`
+	Email   string                   `json:"email"`
+	Purpose EmailVerificationPurpose `json:"purpose"`
+}
+
+func (q *Queries) InvalidateEmailVerificationTokens(ctx context.Context, arg InvalidateEmailVerificationTokensParams) error {
+	_, err := q.db.Exec(ctx, invalidateEmailVerificationTokens, arg.UserID, arg.Email, arg.Purpose)
+	return err
+}
+
+const recordFailedEmailVerificationAttempt = `-- name: RecordFailedEmailVerificationAttempt :one
+UPDATE email_verification_tokens
+SET attempts = attempts + 1,
+    used_at = CASE WHEN attempts + 1 >= $2 THEN CURRENT_TIMESTAMP ELSE used_at END
+WHERE id = $1
+  AND used_at IS NULL
+RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
+`
+
+type RecordFailedEmailVerificationAttemptParams struct {
+	ID       int64 `json:"id"`
+	Attempts int32 `json:"attempts"`
+}
+
+func (q *Queries) RecordFailedEmailVerificationAttempt(ctx context.Context, arg RecordFailedEmailVerificationAttemptParams) (EmailVerificationToken, error) {
+	row := q.db.QueryRow(ctx, recordFailedEmailVerificationAttempt, arg.ID, arg.Attempts)
+	var i EmailVerificationToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Email,
+		&i.Purpose,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -92,8 +240,8 @@ SET used_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND purpose = $2
   AND used_at IS NULL
-  AND expires_at > CURRENT_TIMESTAMP
-RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at
+  AND expires_at > clock_timestamp()
+RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
 `
 
 type UseEmailVerificationTokenParams struct {
@@ -113,6 +261,7 @@ func (q *Queries) UseEmailVerificationToken(ctx context.Context, arg UseEmailVer
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }

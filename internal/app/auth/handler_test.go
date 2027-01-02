@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -28,6 +29,8 @@ func newTestRouterWithOptions(repo Repository, secureCookies bool) *gin.Engine {
 
 	router := gin.New()
 	router.POST("/api/v1/auth/register", handler.Register)
+	router.POST("/api/v1/auth/verify-email", handler.VerifyEmail)
+	router.POST("/api/v1/auth/resend-verification-email", handler.ResendVerificationEmail)
 	router.POST("/api/v1/auth/login", handler.Login)
 	router.POST("/api/v1/auth/refresh", handler.Refresh)
 	router.POST("/api/v1/auth/logout", handler.Logout)
@@ -72,6 +75,30 @@ func postLogout(router *gin.Engine, refreshCookie *http.Cookie) *httptest.Respon
 	if refreshCookie != nil {
 		req.AddCookie(refreshCookie)
 	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func postVerifyEmail(router *gin.Engine, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/verify-email", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+// seedVerificationCode stores a registration token for code against user,
+// as registration would have at signup.
+func seedVerificationCode(t *testing.T, repo *fakeRepository, user *User, code string) {
+	t.Helper()
+	hash := authpkg.HashOTP(testOTPSecret, user.Email, code)
+	require.NoError(t, repo.CreateEmailVerificationToken(context.Background(), user.ID, user.Email, hash, time.Now().Add(10*time.Minute)))
+}
+
+func postResendVerificationEmail(router *gin.Engine, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/resend-verification-email", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
@@ -410,6 +437,127 @@ func TestRegisterHandlerRejectsShortPasswordAndMissingMobile(t *testing.T) {
 	rec = postRegister(router, `{"password":"test-password-123"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"field":"mobile"`)
+}
+
+func TestVerifyEmailHandlerSuccess(t *testing.T) {
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
+	repo := repoWith(user)
+	seedVerificationCode(t, repo, user, "123456")
+	router := newTestRouter(repo)
+
+	rec := postVerifyEmail(router, `{"email":"admin@example.org","code":"123456"}`)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"email":"admin@example.org"`)
+	assert.Contains(t, rec.Body.String(), `"verified_via":"email"`)
+	assert.Contains(t, rec.Body.String(), `"verified_at":`)
+	assert.NotContains(t, rec.Body.String(), "access_token")
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	assert.NotNil(t, repo.usersByID[user.ID].VerifiedAt)
+}
+
+func TestVerifyEmailHandlerAcceptsPaddedCode(t *testing.T) {
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
+	repo := repoWith(user)
+	seedVerificationCode(t, repo, user, "123456")
+	router := newTestRouter(repo)
+
+	rec := postVerifyEmail(router, `{"email":"admin@example.org","code":" 123456 "}`)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"verified_via":"email"`)
+}
+
+func TestResendVerificationEmailHandlerUnknownEmail(t *testing.T) {
+	router := newTestRouter(newFakeRepository())
+
+	rec := postResendVerificationEmail(router, `{"email":"nobody@example.org"}`)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"message":"If an unverified account exists for this email, a new verification code has been sent."`)
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+}
+
+func TestResendVerificationEmailHandlerIssuesNewCodeAndInvalidatesOld(t *testing.T) {
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
+	repo := repoWith(user)
+	seedVerificationCode(t, repo, user, "123456")
+	// Age the seeded token past the resend cooldown.
+	repo.verificationTokens[0].CreatedAt = time.Now().Add(-2 * verificationResendCooldown)
+	router := newTestRouter(repo)
+
+	rec := postResendVerificationEmail(router, `{"email":"admin@example.org"}`)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"message":"If an unverified account exists`)
+
+	require.Len(t, repo.verificationTokens, 2)
+	assert.NotNil(t, repo.verificationTokens[0].UsedAt, "previous code must be invalidated")
+	assert.Nil(t, repo.verificationTokens[1].UsedAt, "new code must be active")
+}
+
+func TestResendVerificationEmailHandlerCooldownSkipsImmediateResend(t *testing.T) {
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
+	repo := repoWith(user)
+	seedVerificationCode(t, repo, user, "123456")
+	router := newTestRouter(repo)
+
+	rec := postResendVerificationEmail(router, `{"email":"admin@example.org"}`)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Len(t, repo.verificationTokens, 1)
+	assert.Nil(t, repo.verificationTokens[0].UsedAt)
+}
+
+func TestResendVerificationEmailHandlerVerifiedAccountSameResponse(t *testing.T) {
+	repo := repoWith(newTestUser(t, nil))
+	router := newTestRouter(repo)
+
+	rec := postResendVerificationEmail(router, `{"email":"admin@example.org"}`)
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"message":"If an unverified account exists`)
+	assert.Empty(t, repo.verificationTokens)
+}
+
+func TestResendVerificationEmailHandlerRejectsInvalidRequests(t *testing.T) {
+	router := newTestRouter(newFakeRepository())
+
+	rec := postResendVerificationEmail(router, `{}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_request_body"`)
+	assert.Contains(t, rec.Body.String(), `"field":"email"`)
+
+	assert.Equal(t, http.StatusBadRequest, postResendVerificationEmail(router, `not-json`).Code)
+}
+
+func TestVerifyEmailHandlerRejectsWrongCode(t *testing.T) {
+	user := newTestUser(t, func(u *User) { u.VerifiedAt = nil })
+	repo := repoWith(user)
+	seedVerificationCode(t, repo, user, "123456")
+	router := newTestRouter(repo)
+
+	rec := postVerifyEmail(router, `{"email":"admin@example.org","code":"000000"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_verification_code"`)
+	assert.Nil(t, repo.usersByID[user.ID].VerifiedAt)
+}
+
+func TestVerifyEmailHandlerRejectsUnknownAccountWithSameError(t *testing.T) {
+	router := newTestRouter(newFakeRepository())
+
+	rec := postVerifyEmail(router, `{"email":"nobody@example.org","code":"123456"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_verification_code"`)
+}
+
+func TestVerifyEmailHandlerRejectsInvalidRequests(t *testing.T) {
+	router := newTestRouter(newFakeRepository())
+
+	rec := postVerifyEmail(router, `{"email":"admin@example.org"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"invalid_request_body"`)
+	assert.Contains(t, rec.Body.String(), `"field":"code"`)
+
+	rec = postVerifyEmail(router, `{"code":"123456"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"field":"email"`)
+
+	assert.Equal(t, http.StatusBadRequest, postVerifyEmail(router, `not-json`).Code)
 }
 
 func TestRegisterHandlerWithEmailSucceeds(t *testing.T) {

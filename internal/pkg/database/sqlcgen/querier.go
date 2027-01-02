@@ -12,6 +12,7 @@ import (
 
 type Querier interface {
 	AssignPermissionToRole(ctx context.Context, arg AssignPermissionToRoleParams) (RolePermission, error)
+	CountEmailVerificationTokensSince(ctx context.Context, arg CountEmailVerificationTokensSinceParams) (int64, error)
 	CreateAffectedArea(ctx context.Context, arg CreateAffectedAreaParams) (CreateAffectedAreaRow, error)
 	CreateAffectedAreaReport(ctx context.Context, arg CreateAffectedAreaReportParams) (CreateAffectedAreaReportRow, error)
 	CreateCommandCenter(ctx context.Context, arg CreateCommandCenterParams) (CreateCommandCenterRow, error)
@@ -38,6 +39,8 @@ type Querier interface {
 	GetDisasterByRefID(ctx context.Context, refID uuid.UUID) (GetDisasterByRefIDRow, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 	GetEmailVerificationTokenByHashAndPurpose(ctx context.Context, arg GetEmailVerificationTokenByHashAndPurposeParams) (EmailVerificationToken, error)
+	GetLatestActiveEmailVerificationToken(ctx context.Context, arg GetLatestActiveEmailVerificationTokenParams) (EmailVerificationToken, error)
+	GetLatestEmailVerificationToken(ctx context.Context, arg GetLatestEmailVerificationTokenParams) (EmailVerificationToken, error)
 	GetOrganizationByID(ctx context.Context, id int64) (Organization, error)
 	GetOrganizationMembership(ctx context.Context, arg GetOrganizationMembershipParams) (OrganizationMembership, error)
 	GetPermissionByName(ctx context.Context, name string) (Permission, error)
@@ -56,6 +59,7 @@ type Querier interface {
 	GetVolunteerByUserID(ctx context.Context, userID int64) (Volunteer, error)
 	IncrementReportCount(ctx context.Context, id int64) (int32, error)
 	IncrementSOSReportCount(ctx context.Context, id int64) (IncrementSOSReportCountRow, error)
+	InvalidateEmailVerificationTokens(ctx context.Context, arg InvalidateEmailVerificationTokensParams) error
 	ListAffectedAreas(ctx context.Context, arg ListAffectedAreasParams) ([]ListAffectedAreasRow, error)
 	// The `location` label column is deliberately not selected: for text-source
 	// reports locationLabel copies the free-text description in verbatim, and the
@@ -81,6 +85,7 @@ type Querier interface {
 	ListVolunteers(ctx context.Context) ([]Volunteer, error)
 	LockUserForUpdate(ctx context.Context, id int64) (int64, error)
 	MarkUserVerified(ctx context.Context, arg MarkUserVerifiedParams) (User, error)
+	RecordFailedEmailVerificationAttempt(ctx context.Context, arg RecordFailedEmailVerificationAttemptParams) (EmailVerificationToken, error)
 	RemoveOrganizationMembership(ctx context.Context, arg RemoveOrganizationMembershipParams) error
 	RemovePermissionFromRole(ctx context.Context, arg RemovePermissionFromRoleParams) error
 	RevokeRefreshToken(ctx context.Context, id int64) (RevokeRefreshTokenRow, error)

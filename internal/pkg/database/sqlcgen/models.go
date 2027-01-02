@@ -736,6 +736,7 @@ type EmailVerificationToken struct {
 	ExpiresAt time.Time                `json:"expires_at"`
 	UsedAt    pgtype.Timestamptz       `json:"used_at"`
 	CreatedAt time.Time                `json:"created_at"`
+	Attempts  int32                    `json:"attempts"`
 }
 
 type Organization struct {

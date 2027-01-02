@@ -1,0 +1,31 @@
+meta {
+  name: Resend Verification Email - unknown email
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/resend-verification-email
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "nobody@example.org"
+  }
+}
+
+assert {
+  res.status: eq 202
+  res.body: isJson
+  res.body.data: isJson
+  res.body.data.message: isString
+}
+
+tests {
+  test("unknown email gets the same generic accepted response", function() {
+    const data = res.getBody().data;
+    expect(data.message).to.equal('If an unverified account exists for this email, a new verification code has been sent.');
+  });
+}
