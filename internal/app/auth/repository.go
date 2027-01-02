@@ -14,8 +14,10 @@ import (
 )
 
 var (
-	ErrUserNotFound         = apperror.NotFound("user_not_found", "user not found")
-	ErrRefreshTokenNotFound = apperror.NotFound("refresh_token_not_found", "refresh token not found")
+	ErrUserNotFound                   = apperror.NotFound("user_not_found", "user not found")
+	ErrRefreshTokenNotFound           = apperror.NotFound("refresh_token_not_found", "refresh token not found")
+	ErrEmailVerificationTokenNotFound = apperror.NotFound("email_verification_token_not_found", "email verification token not found")
+	ErrUserAlreadyVerified            = apperror.Conflict("user_already_verified", "user is already verified")
 )
 
 type Repository interface {
@@ -32,6 +34,10 @@ type Repository interface {
 	CreateUser(ctx context.Context, user *User) error
 	CreateVolunteer(ctx context.Context, userID int64) error
 	CreateEmailVerificationToken(ctx context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error
+	GetLatestActiveEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error)
+	RecordFailedEmailVerificationAttempt(ctx context.Context, tokenID int64) error
+	UseEmailVerificationToken(ctx context.Context, tokenID int64) error
+	MarkUserVerified(ctx context.Context, userID int64) (*User, error)
 }
 
 type PostgresRepository struct {
@@ -200,6 +206,84 @@ func (r *PostgresRepository) CreateEmailVerificationToken(ctx context.Context, u
 		ExpiresAt: expiresAt,
 	})
 	return database.TranslateError(err)
+}
+
+func (r *PostgresRepository) GetLatestActiveEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error) {
+	row, err := r.queries.GetLatestActiveEmailVerificationToken(ctx, sqlcgen.GetLatestActiveEmailVerificationTokenParams{
+		UserID:  &userID,
+		Email:   email,
+		Purpose: sqlcgen.EmailVerificationPurposeRegistration,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrEmailVerificationTokenNotFound
+		}
+		return nil, database.TranslateError(err)
+	}
+	return emailVerificationTokenFromRow(row), nil
+}
+
+// RecordFailedEmailVerificationAttempt increments the token's attempt
+// counter and burns it (sets used_at) once the count reaches
+// maxVerificationAttempts, all in one atomic update.
+func (r *PostgresRepository) RecordFailedEmailVerificationAttempt(ctx context.Context, tokenID int64) error {
+	_, err := r.queries.RecordFailedEmailVerificationAttempt(ctx, sqlcgen.RecordFailedEmailVerificationAttemptParams{
+		ID:       tokenID,
+		Attempts: maxVerificationAttempts,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrEmailVerificationTokenNotFound
+		}
+		return database.TranslateError(err)
+	}
+	return nil
+}
+
+func (r *PostgresRepository) UseEmailVerificationToken(ctx context.Context, tokenID int64) error {
+	_, err := r.queries.UseEmailVerificationToken(ctx, sqlcgen.UseEmailVerificationTokenParams{
+		ID:      tokenID,
+		Purpose: sqlcgen.EmailVerificationPurposeRegistration,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrEmailVerificationTokenNotFound
+		}
+		return database.TranslateError(err)
+	}
+	return nil
+}
+
+// MarkUserVerified stamps the account verified via email. First
+// verification wins (the SQL is conditional on verified_at IS NULL), so an
+// already-verified user surfaces as ErrUserAlreadyVerified.
+func (r *PostgresRepository) MarkUserVerified(ctx context.Context, userID int64) (*User, error) {
+	via := sqlcgen.UserVerifiedViaEmail
+	row, err := r.queries.MarkUserVerified(ctx, sqlcgen.MarkUserVerifiedParams{
+		ID:          userID,
+		VerifiedVia: &via,
+		VerifiedBy:  nil,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrUserAlreadyVerified
+		}
+		return nil, database.TranslateError(err)
+	}
+	return userFromRow(row), nil
+}
+
+func emailVerificationTokenFromRow(row sqlcgen.EmailVerificationToken) *EmailVerificationToken {
+	return &EmailVerificationToken{
+		ID:        row.ID,
+		UserID:    row.UserID,
+		Email:     row.Email,
+		TokenHash: row.TokenHash,
+		ExpiresAt: row.ExpiresAt,
+		UsedAt:    database.FromTimestamptz(row.UsedAt),
+		Attempts:  row.Attempts,
+		CreatedAt: row.CreatedAt,
+	}
 }
 
 func userFromRow(row sqlcgen.User) *User {

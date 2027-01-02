@@ -7,6 +7,7 @@ import (
 
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
 	rg.POST("/auth/register", m.handler.Register)
+	rg.POST("/auth/verify-email", m.handler.VerifyEmail)
 	rg.POST("/auth/login", m.handler.Login)
 	rg.POST("/auth/refresh", m.handler.Refresh)
 	rg.POST("/auth/logout", m.handler.Logout)

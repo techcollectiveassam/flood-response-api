@@ -38,6 +38,7 @@ type Querier interface {
 	GetDisasterByRefID(ctx context.Context, refID uuid.UUID) (GetDisasterByRefIDRow, error)
 	GetDisasterIDByRefID(ctx context.Context, refID uuid.UUID) (int32, error)
 	GetEmailVerificationTokenByHashAndPurpose(ctx context.Context, arg GetEmailVerificationTokenByHashAndPurposeParams) (EmailVerificationToken, error)
+	GetLatestActiveEmailVerificationToken(ctx context.Context, arg GetLatestActiveEmailVerificationTokenParams) (EmailVerificationToken, error)
 	GetOrganizationByID(ctx context.Context, id int64) (Organization, error)
 	GetOrganizationMembership(ctx context.Context, arg GetOrganizationMembershipParams) (OrganizationMembership, error)
 	GetPermissionByName(ctx context.Context, name string) (Permission, error)
@@ -81,6 +82,7 @@ type Querier interface {
 	ListVolunteers(ctx context.Context) ([]Volunteer, error)
 	LockUserForUpdate(ctx context.Context, id int64) (int64, error)
 	MarkUserVerified(ctx context.Context, arg MarkUserVerifiedParams) (User, error)
+	RecordFailedEmailVerificationAttempt(ctx context.Context, arg RecordFailedEmailVerificationAttemptParams) (EmailVerificationToken, error)
 	RemoveOrganizationMembership(ctx context.Context, arg RemoveOrganizationMembershipParams) error
 	RemovePermissionFromRole(ctx context.Context, arg RemovePermissionFromRoleParams) error
 	RevokeRefreshToken(ctx context.Context, id int64) (RevokeRefreshTokenRow, error)

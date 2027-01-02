@@ -45,6 +45,8 @@ type fakeRepository struct {
 	createUserErr      error
 
 	verificationTokenHashes []string
+	verificationTokens      []*EmailVerificationToken
+	nextVerificationTokenID int64
 }
 
 type fakeMailer struct {
@@ -186,9 +188,70 @@ func (f *fakeRepository) CreateVolunteer(_ context.Context, userID int64) error 
 	return nil
 }
 
-func (f *fakeRepository) CreateEmailVerificationToken(_ context.Context, _ int64, _ string, tokenHash string, _ time.Time) error {
+func (f *fakeRepository) CreateEmailVerificationToken(_ context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error {
 	f.verificationTokenHashes = append(f.verificationTokenHashes, tokenHash)
+	f.nextVerificationTokenID++
+	f.verificationTokens = append(f.verificationTokens, &EmailVerificationToken{
+		ID:        f.nextVerificationTokenID,
+		UserID:    &userID,
+		Email:     email,
+		TokenHash: tokenHash,
+		ExpiresAt: expiresAt,
+		CreatedAt: time.Now(),
+	})
 	return nil
+}
+
+func (f *fakeRepository) GetLatestActiveEmailVerificationToken(_ context.Context, userID int64, email string) (*EmailVerificationToken, error) {
+	for i := len(f.verificationTokens) - 1; i >= 0; i-- {
+		token := f.verificationTokens[i]
+		if token.UserID != nil && *token.UserID == userID && token.Email == email && token.UsedAt == nil {
+			copied := *token
+			return &copied, nil
+		}
+	}
+	return nil, ErrEmailVerificationTokenNotFound
+}
+
+func (f *fakeRepository) RecordFailedEmailVerificationAttempt(_ context.Context, tokenID int64) error {
+	for _, token := range f.verificationTokens {
+		if token.ID == tokenID && token.UsedAt == nil {
+			token.Attempts++
+			if token.Attempts >= maxVerificationAttempts {
+				now := time.Now()
+				token.UsedAt = &now
+			}
+			return nil
+		}
+	}
+	return ErrEmailVerificationTokenNotFound
+}
+
+func (f *fakeRepository) UseEmailVerificationToken(_ context.Context, tokenID int64) error {
+	for _, token := range f.verificationTokens {
+		if token.ID == tokenID && token.UsedAt == nil && token.ExpiresAt.After(time.Now()) {
+			now := time.Now()
+			token.UsedAt = &now
+			return nil
+		}
+	}
+	return ErrEmailVerificationTokenNotFound
+}
+
+func (f *fakeRepository) MarkUserVerified(_ context.Context, userID int64) (*User, error) {
+	user, exists := f.usersByID[userID]
+	if !exists {
+		return nil, ErrUserNotFound
+	}
+	if user.VerifiedAt != nil {
+		return nil, ErrUserAlreadyVerified
+	}
+	now := time.Now()
+	via := "email"
+	user.VerifiedAt = &now
+	user.VerifiedVia = &via
+	copied := *user
+	return &copied, nil
 }
 
 func (f *fakeRepository) RevokeUserRefreshTokens(_ context.Context, userID int64) error {

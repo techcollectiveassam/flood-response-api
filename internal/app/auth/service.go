@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"math"
 	"net/http"
@@ -30,6 +31,7 @@ var (
 	ErrInvalidMobile                  = apperror.BadRequest("invalid_mobile", "invalid mobile number")
 	ErrTooManyConcurrentRegistrations = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_registrations", "too many concurrent registration attempts")
 	ErrTooManyConcurrentLogins        = apperror.New(http.StatusServiceUnavailable, "too_many_concurrent_logins", "too many concurrent login attempts")
+	ErrInvalidVerificationCode        = apperror.BadRequest("invalid_verification_code", "invalid or expired verification code")
 )
 
 // maxConcurrentVerifications bounds simultaneous Argon2id derivations
@@ -40,6 +42,8 @@ const maxConcurrentVerifications = 4
 const defaultRefreshTokenTTL = 7 * 24 * time.Hour
 
 const emailVerificationCodeTTL = 10 * time.Minute
+
+const maxVerificationAttempts = 5
 
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
@@ -415,6 +419,111 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*MeRespons
 
 	logger.Info("registration succeeded", "user_id", user.ID)
 	return &MeResponse{Email: database.NullableString(user.Email), Mobile: user.Mobile, VerifiedAt: user.VerifiedAt, VerifiedVia: user.VerifiedVia}, nil
+}
+
+// VerifyEmail redeems the 6-digit code emailed at registration. Knowing
+// the code proves control of the email address it was issued for (the HMAC
+// is bound to that address), so no session is required or issued: on
+// success the account is stamped verified_via=email (first verification
+// wins via the conditional SQL; an account verified by another method in
+// the meantime fails generically like every other redemption failure)
+// and the caller can simply log in.
+func (s *Service) VerifyEmail(ctx context.Context, req VerifyEmailRequest) (*MeResponse, error) {
+	logger := logging.FromContext(ctx)
+
+	email, _ := normalizeIdentifiers(req.Email, "")
+	code := strings.TrimSpace(req.Code)
+	if email == "" || !isSixDigitCode(code) {
+		logger.Warn("verify email failed", "reason", "malformed_request")
+		return nil, ErrInvalidVerificationCode
+	}
+
+	user, err := s.repository.GetUserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			logger.Warn("verify email failed", "reason", "unknown_account")
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: lookup user", "error", err)
+		return nil, err
+	}
+	if !user.IsActive || user.DeletedAt != nil || user.VerifiedAt != nil {
+		logger.Warn("verify email failed", "reason", "account_not_verifiable", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	token, err := s.repository.GetLatestActiveEmailVerificationToken(ctx, user.ID, email)
+	if err != nil {
+		if errors.Is(err, ErrEmailVerificationTokenNotFound) {
+			logger.Warn("verify email failed", "reason", "no_active_code", "user_id", user.ID)
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: lookup verification token", "error", err)
+		return nil, err
+	}
+	if !token.ExpiresAt.After(time.Now()) {
+		logger.Warn("verify email failed", "reason", "code_expired", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	computed := authpkg.HashOTP(s.otpSecret, email, code)
+	if subtle.ConstantTimeCompare([]byte(computed), []byte(token.TokenHash)) != 1 {
+		if err := s.repository.RecordFailedEmailVerificationAttempt(ctx, token.ID); err != nil && !errors.Is(err, ErrEmailVerificationTokenNotFound) {
+			logger.Error("verify email: record failed attempt", "error", err)
+		}
+		logger.Warn("verify email failed", "reason", "wrong_code", "user_id", user.ID)
+		return nil, ErrInvalidVerificationCode
+	}
+
+	var verified *User
+	err = s.repository.WithTx(ctx, func(repo Repository) error {
+		if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
+			return err
+		}
+		// Single-use consume re-checks expiry/unused atomically: a code
+		// burned by concurrent guesses lands here and fails.
+		if err := repo.UseEmailVerificationToken(ctx, token.ID); err != nil {
+			return err
+		}
+		stamped, err := repo.MarkUserVerified(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		verified = stamped
+		return nil
+	})
+	if err != nil {
+		// ErrUserAlreadyVerified: the account was verified by another
+		// method between the pre-check and the lock. Report the same
+		// generic failure as every other redemption failure so the
+		// already-verified outcome never depends on timing.
+		if errors.Is(err, ErrEmailVerificationTokenNotFound) || errors.Is(err, ErrUserAlreadyVerified) {
+			logger.Warn("verify email failed", "reason", "code_no_longer_active", "user_id", user.ID)
+			return nil, ErrInvalidVerificationCode
+		}
+		logger.Error("verify email: mark user verified", "error", err)
+		return nil, err
+	}
+
+	logger.Info("email verified", "user_id", user.ID)
+	return &MeResponse{
+		Email:       database.NullableString(verified.Email),
+		Mobile:      verified.Mobile,
+		VerifiedAt:  verified.VerifiedAt,
+		VerifiedVia: verified.VerifiedVia,
+	}, nil
+}
+
+func isSixDigitCode(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) sessionResponse(accessToken, rawRefreshToken string) *LoginResponse {

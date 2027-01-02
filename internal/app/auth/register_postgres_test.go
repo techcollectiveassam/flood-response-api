@@ -149,6 +149,113 @@ func TestRegisterPostgres(t *testing.T) {
 	assert.Contains(t, err.Error(), "requires an email and a verified account")
 }
 
+// TestVerifyEmailPostgres exercises code redemption against a real migrated
+// Postgres: wrong-code attempt counting, single-use consumption, the
+// verified_via=email stamp, and the resulting login.
+func TestVerifyEmailPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	repo := NewRepository(pool)
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(repo, tokens, time.Hour, mailer.LoggingMailer{}, testOTPSecret)
+
+	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+500)
+	email := fmt.Sprintf("redeem-%s@example.org", mobile)
+	_, err = service.Register(ctx, RegisterRequest{Email: email, Mobile: mobile, Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	user, err := repo.GetUserByMobile(ctx, mobile)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM volunteers WHERE user_id = $1`, user.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	// Seed a token with a known code; as the latest active token it is the
+	// one redemption considers (registration's own code went to the log
+	// mailer).
+	const code = "123456"
+	tokenHash := authpkg.HashOTP(testOTPSecret, email, code)
+	require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, tokenHash, time.Now().Add(10*time.Minute)))
+
+	// Wrong code: generic error, attempt counted, token not burned.
+	_, err = service.VerifyEmail(ctx, VerifyEmailRequest{Email: email, Code: "000000"})
+	require.ErrorIs(t, err, ErrInvalidVerificationCode)
+	var attempts int
+	err = pool.QueryRow(ctx, `SELECT attempts FROM email_verification_tokens WHERE token_hash = $1`, tokenHash).Scan(&attempts)
+	require.NoError(t, err)
+	assert.Equal(t, 1, attempts)
+
+	// Correct code: consumed, stamped verified_via=email, login unlocked.
+	resp, err := service.VerifyEmail(ctx, VerifyEmailRequest{Email: email, Code: code})
+	require.NoError(t, err)
+	require.NotNil(t, resp.VerifiedVia)
+	assert.Equal(t, "email", *resp.VerifiedVia)
+
+	var usedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT used_at FROM email_verification_tokens WHERE token_hash = $1`, tokenHash).Scan(&usedAt)
+	require.NoError(t, err)
+	assert.NotNil(t, usedAt)
+
+	var verifiedVia string
+	err = pool.QueryRow(ctx, `SELECT verified_via FROM users WHERE id = $1`, user.ID).Scan(&verifiedVia)
+	require.NoError(t, err)
+	assert.Equal(t, "email", verifiedVia)
+
+	loginResp, err := service.Login(ctx, LoginRequest{Email: email, Password: testRegistrationPassword})
+	require.NoError(t, err)
+	assert.NotEmpty(t, loginResp.AccessToken)
+
+	// Single-use: redeeming again fails.
+	_, err = service.VerifyEmail(ctx, VerifyEmailRequest{Email: email, Code: code})
+	require.ErrorIs(t, err, ErrInvalidVerificationCode)
+
+	// Burn-at-limit against the real SQL: maxVerificationAttempts wrong
+	// codes set used_at, after which even the correct code fails.
+	burnMobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+600)
+	burnEmail := fmt.Sprintf("burn-%s@example.org", burnMobile)
+	_, err = service.Register(ctx, RegisterRequest{Email: burnEmail, Mobile: burnMobile, Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	burnUser, err := repo.GetUserByMobile(ctx, burnMobile)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM volunteers WHERE user_id = $1`, burnUser.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, burnUser.ID)
+	})
+
+	burnHash := authpkg.HashOTP(testOTPSecret, burnEmail, code)
+	require.NoError(t, repo.CreateEmailVerificationToken(ctx, burnUser.ID, burnEmail, burnHash, time.Now().Add(10*time.Minute)))
+
+	for i := 0; i < maxVerificationAttempts; i++ {
+		_, err = service.VerifyEmail(ctx, VerifyEmailRequest{Email: burnEmail, Code: "000000"})
+		require.ErrorIs(t, err, ErrInvalidVerificationCode, "wrong attempt %d", i+1)
+	}
+
+	var burnAttempts int
+	var burnUsedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT attempts, used_at FROM email_verification_tokens WHERE token_hash = $1`, burnHash).Scan(&burnAttempts, &burnUsedAt)
+	require.NoError(t, err)
+	assert.Equal(t, maxVerificationAttempts, burnAttempts)
+	assert.NotNil(t, burnUsedAt, "token must be burned at the attempt limit")
+
+	_, err = service.VerifyEmail(ctx, VerifyEmailRequest{Email: burnEmail, Code: code})
+	require.ErrorIs(t, err, ErrInvalidVerificationCode)
+
+	var burnVerifiedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT verified_at FROM users WHERE id = $1`, burnUser.ID).Scan(&burnVerifiedAt)
+	require.NoError(t, err)
+	assert.Nil(t, burnVerifiedAt)
+}
+
 func TestPrivilegedMembershipConcurrencyPostgres(t *testing.T) {
 	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
 	if dsn == "" {

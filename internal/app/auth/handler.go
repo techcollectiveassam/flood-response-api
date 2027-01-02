@@ -149,6 +149,29 @@ func (h *Handler) Register(c *gin.Context) {
 	response.Data(c, http.StatusCreated, result)
 }
 
+func (h *Handler) VerifyEmail(c *gin.Context) {
+	logger := logging.FromContext(c.Request.Context())
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAuthBodyBytes)
+
+	var req VerifyEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Warn("verify email: invalid request body", "error", err)
+		response.Error(c, apperror.BadRequest("invalid_request_body", validation.MessageValidationFailed).WithDetails(validation.Details(err)))
+		return
+	}
+
+	result, err := h.service.VerifyEmail(c.Request.Context(), req)
+	if err != nil {
+		response.Error(c, err)
+		return
+	}
+
+	response.Data(c, http.StatusOK, result)
+}
+
 func (h *Handler) GetCurrentUser(c *gin.Context) {
 	principal, ok := authpkg.FromGinContext(c)
 	if !ok {

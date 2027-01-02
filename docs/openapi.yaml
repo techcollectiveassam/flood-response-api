@@ -164,6 +164,54 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "500":
           $ref: "#/components/responses/InternalError"
+  /api/v1/auth/verify-email:
+    post:
+      tags: [auth]
+      operationId: verifyEmail
+      summary: Verify email address with a code
+      description: |
+        Redeems the 6-digit code emailed at registration (valid for 10
+        minutes). Knowing the code proves control of the email address, so
+        no access token is required and none is issued: on success the
+        account is marked verified (`verified_via: email`) and can log in.
+        Every failure — unknown account, wrong, expired, already-used, or
+        attempt-burned code, and already-verified accounts — returns the
+        same `invalid_verification_code` error so the endpoint is not an
+        account-existence oracle. A wrong code counts against the issued
+        code; after 5 failed attempts the code is burned and a new one must
+        be requested.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyEmailRequest"
+            examples:
+              redeemCode:
+                summary: Redeem the emailed code
+                value:
+                  email: volunteer@example.org
+                  code: "123456"
+      responses:
+        "200":
+          description: Email verified; the account can now log in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeData"
+        "400":
+          description: |
+            Invalid request. `invalid_request_body` for malformed JSON or
+            failed field validation (missing/malformed email, or a code
+            that is not exactly 6 characters);
+            `invalid_verification_code` for every redemption failure
+            (unknown account, wrong, expired, used, or burned code).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/auth/refresh:
     post:
       tags: [auth]
@@ -1137,6 +1185,24 @@ components:
           format: password
           minLength: 12
           maxLength: 1024
+    VerifyEmailRequest:
+      type: object
+      required: [email, code]
+      description: |
+        Redeems the 6-digit verification code emailed at registration.
+        `code` is a string of exactly 6 digits; leading zeros are
+        significant.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+          description: The 6-digit code from the verification email
+          example: "123456"
     LoginToken:
       type: object
       required: [access_token, token_type, expires_in]

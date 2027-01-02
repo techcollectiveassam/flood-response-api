@@ -1,0 +1,33 @@
+meta {
+  name: Verify Email - missing code
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/verify-email
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "email": "volunteer@example.org"
+  }
+}
+
+assert {
+  res.status: eq 400
+  res.body: isJson
+  res.body.error: isJson
+  res.body.error.code: eq invalid_request_body
+}
+
+tests {
+  test("missing code is a validation error naming the code field", function() {
+    const err = res.getBody().error;
+    expect(err.code).to.equal('invalid_request_body');
+    const field = err.details.find((d) => d.field === 'code');
+    expect(field).to.exist;
+  });
+}
