@@ -47,6 +47,9 @@ type fakeRepository struct {
 	verificationTokenHashes []string
 	verificationTokens      []*EmailVerificationToken
 	nextVerificationTokenID int64
+	// createVerificationTokenErrors are returned (in order) by the next
+	// CreateEmailVerificationToken calls instead of succeeding.
+	createVerificationTokenErrors []error
 }
 
 type fakeMailer struct {
@@ -189,6 +192,11 @@ func (f *fakeRepository) CreateVolunteer(_ context.Context, userID int64) error 
 }
 
 func (f *fakeRepository) CreateEmailVerificationToken(_ context.Context, userID int64, email string, tokenHash string, expiresAt time.Time) error {
+	if len(f.createVerificationTokenErrors) > 0 {
+		err := f.createVerificationTokenErrors[0]
+		f.createVerificationTokenErrors = f.createVerificationTokenErrors[1:]
+		return err
+	}
 	f.verificationTokenHashes = append(f.verificationTokenHashes, tokenHash)
 	f.nextVerificationTokenID++
 	f.verificationTokens = append(f.verificationTokens, &EmailVerificationToken{
@@ -232,6 +240,16 @@ func (f *fakeRepository) InvalidateEmailVerificationTokens(_ context.Context, us
 		}
 	}
 	return nil
+}
+
+func (f *fakeRepository) CountEmailVerificationTokensSince(_ context.Context, userID int64, email string, since time.Time) (int64, error) {
+	var count int64
+	for _, token := range f.verificationTokens {
+		if token.UserID != nil && *token.UserID == userID && token.Email == email && !token.CreatedAt.Before(since) {
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (f *fakeRepository) RecordFailedEmailVerificationAttempt(_ context.Context, tokenID int64) error {

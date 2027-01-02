@@ -10,6 +10,34 @@ import (
 	"time"
 )
 
+const countEmailVerificationTokensSince = `-- name: CountEmailVerificationTokensSince :one
+SELECT count(*)
+FROM email_verification_tokens
+WHERE user_id = $1
+  AND email = $2
+  AND purpose = $3
+  AND created_at >= $4
+`
+
+type CountEmailVerificationTokensSinceParams struct {
+	UserID    *int64                   `json:"user_id"`
+	Email     string                   `json:"email"`
+	Purpose   EmailVerificationPurpose `json:"purpose"`
+	CreatedAt time.Time                `json:"created_at"`
+}
+
+func (q *Queries) CountEmailVerificationTokensSince(ctx context.Context, arg CountEmailVerificationTokensSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEmailVerificationTokensSince,
+		arg.UserID,
+		arg.Email,
+		arg.Purpose,
+		arg.CreatedAt,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createEmailVerificationToken = `-- name: CreateEmailVerificationToken :one
 INSERT INTO email_verification_tokens (
     user_id,
@@ -212,7 +240,7 @@ SET used_at = CURRENT_TIMESTAMP
 WHERE id = $1
   AND purpose = $2
   AND used_at IS NULL
-  AND expires_at > CURRENT_TIMESTAMP
+  AND expires_at > clock_timestamp()
 RETURNING id, user_id, email, purpose, token_hash, expires_at, used_at, created_at, attempts
 `
 

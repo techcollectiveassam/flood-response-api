@@ -47,6 +47,12 @@ const maxVerificationAttempts = 5
 
 const verificationResendCooldown = time.Minute
 
+const maxVerificationCodesPerWindow = 10
+
+const verificationCodeWindow = 24 * time.Hour
+
+const maxVerificationCodeGenerations = 3
+
 // dummyPasswordHash is verified against on the unknown-user path so login
 // timing does not reveal whether an account exists. Computed once, lazily.
 var dummyPasswordHash = sync.OnceValue(func() string {
@@ -534,49 +540,67 @@ func (s *Service) ResendVerificationEmail(ctx context.Context, email string) err
 		return err
 	}
 
-	code, err := authpkg.NewOTPCode()
-	if err != nil {
-		logger.Error("resend verification email: generate verification code", "error", err)
-		return apperror.Internal("verification_code_failed", "failed to generate verification code", err)
-	}
-	codeHash := authpkg.HashOTP(s.otpSecret, email, code)
-	now := time.Now()
-
 	var send bool
 	var storedEmail string
-	err = s.repository.WithTx(ctx, func(repo Repository) error {
-		if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
-			return err
-		}
-		current, err := repo.GetUserByID(ctx, user.ID)
+	var code string
+	for generation := 0; generation < maxVerificationCodeGenerations; generation++ {
+		code, err = authpkg.NewOTPCode()
 		if err != nil {
-			return err
+			logger.Error("resend verification email: generate verification code", "error", err)
+			return apperror.Internal("verification_code_failed", "failed to generate verification code", err)
 		}
-		if !current.IsActive || current.DeletedAt != nil || current.VerifiedAt != nil || current.Email == "" {
-			logger.Warn("resend verification email skipped", "reason", "account_not_verifiable", "user_id", user.ID)
-			return nil
-		}
-		storedEmail = current.Email
+		codeHash := authpkg.HashOTP(s.otpSecret, email, code)
+		now := time.Now()
+		send = false
 
-		latest, err := repo.GetLatestEmailVerificationToken(ctx, user.ID, storedEmail)
-		if err == nil && latest.CreatedAt.After(now.Add(-verificationResendCooldown)) {
-			logger.Warn("resend verification email skipped", "reason", "cooldown", "user_id", user.ID)
-			return nil
-		}
-		if err != nil && !errors.Is(err, ErrEmailVerificationTokenNotFound) {
-			return err
-		}
+		err = s.repository.WithTx(ctx, func(repo Repository) error {
+			if err := repo.LockUserForUpdate(ctx, user.ID); err != nil {
+				return err
+			}
+			current, err := repo.GetUserByID(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			if !current.IsActive || current.DeletedAt != nil || current.VerifiedAt != nil || current.Email == "" {
+				logger.Warn("resend verification email skipped", "reason", "account_not_verifiable", "user_id", user.ID)
+				return nil
+			}
+			storedEmail = current.Email
 
-		if err := repo.InvalidateEmailVerificationTokens(ctx, user.ID, storedEmail); err != nil {
-			return err
+			latest, err := repo.GetLatestEmailVerificationToken(ctx, user.ID, storedEmail)
+			if err == nil && latest.CreatedAt.After(now.Add(-verificationResendCooldown)) {
+				logger.Warn("resend verification email skipped", "reason", "cooldown", "user_id", user.ID)
+				return nil
+			}
+			if err != nil && !errors.Is(err, ErrEmailVerificationTokenNotFound) {
+				return err
+			}
+
+			count, err := repo.CountEmailVerificationTokensSince(ctx, user.ID, storedEmail, now.Add(-verificationCodeWindow))
+			if err != nil {
+				return err
+			}
+			if count >= maxVerificationCodesPerWindow {
+				logger.Warn("resend verification email skipped", "reason", "cap_reached", "user_id", user.ID)
+				return nil
+			}
+
+			if err := repo.InvalidateEmailVerificationTokens(ctx, user.ID, storedEmail); err != nil {
+				return err
+			}
+			if err := repo.CreateEmailVerificationToken(ctx, user.ID, storedEmail, codeHash, now.Add(emailVerificationCodeTTL)); err != nil {
+				return err
+			}
+			send = true
+			return nil
+		})
+		if err == nil {
+			break
 		}
-		if err := repo.CreateEmailVerificationToken(ctx, user.ID, storedEmail, codeHash, now.Add(emailVerificationCodeTTL)); err != nil {
-			return err
+		if errors.Is(err, ErrEmailVerificationTokenConflict) && generation < maxVerificationCodeGenerations-1 {
+			logger.Warn("resend verification email: generated code collided with a retained code, regenerating", "user_id", user.ID)
+			continue
 		}
-		send = true
-		return nil
-	})
-	if err != nil {
 		logger.Error("resend verification email: issue verification code", "error", err)
 		return err
 	}

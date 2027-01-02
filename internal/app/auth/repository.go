@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/apperror"
 	"github.com/techcollectiveassam/flood-response-api/internal/pkg/database"
@@ -18,6 +19,7 @@ var (
 	ErrRefreshTokenNotFound           = apperror.NotFound("refresh_token_not_found", "refresh token not found")
 	ErrEmailVerificationTokenNotFound = apperror.NotFound("email_verification_token_not_found", "email verification token not found")
 	ErrUserAlreadyVerified            = apperror.Conflict("user_already_verified", "user is already verified")
+	ErrEmailVerificationTokenConflict = apperror.Conflict("duplicate_record", "a record with the same key already exists")
 )
 
 type Repository interface {
@@ -37,6 +39,7 @@ type Repository interface {
 	GetLatestActiveEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error)
 	GetLatestEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error)
 	InvalidateEmailVerificationTokens(ctx context.Context, userID int64, email string) error
+	CountEmailVerificationTokensSince(ctx context.Context, userID int64, email string, since time.Time) (int64, error)
 	RecordFailedEmailVerificationAttempt(ctx context.Context, tokenID int64) error
 	UseEmailVerificationToken(ctx context.Context, tokenID int64) error
 	MarkUserVerified(ctx context.Context, userID int64) (*User, error)
@@ -207,7 +210,26 @@ func (r *PostgresRepository) CreateEmailVerificationToken(ctx context.Context, u
 		TokenHash: tokenHash,
 		ExpiresAt: expiresAt,
 	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "email_verification_tokens_token_hash_key" {
+			return ErrEmailVerificationTokenConflict
+		}
+	}
 	return database.TranslateError(err)
+}
+
+func (r *PostgresRepository) CountEmailVerificationTokensSince(ctx context.Context, userID int64, email string, since time.Time) (int64, error) {
+	count, err := r.queries.CountEmailVerificationTokensSince(ctx, sqlcgen.CountEmailVerificationTokensSinceParams{
+		UserID:    &userID,
+		Email:     email,
+		Purpose:   sqlcgen.EmailVerificationPurposeRegistration,
+		CreatedAt: since,
+	})
+	if err != nil {
+		return 0, database.TranslateError(err)
+	}
+	return count, nil
 }
 
 func (r *PostgresRepository) GetLatestActiveEmailVerificationToken(ctx context.Context, userID int64, email string) (*EmailVerificationToken, error) {

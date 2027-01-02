@@ -219,12 +219,13 @@ paths:
       summary: Resend the email verification code
       description: |
         Issues a fresh 6-digit verification code for the account with this
-        email and invalidates every previous unused code. The response is
+        email and invalidates every previous unused code. At most 10 codes
+        are issued per account in any rolling 24 hours. The response is
         always the same generic `202` message — whether the account
-        exists, is already verified, is inactive, or a code was issued
-        within the last minute (cooldown) — so the status and body cannot
-        be used to enumerate accounts (response timing may differ when a
-        code is actually sent).
+        exists, is already verified, is inactive, a code was issued
+        within the last minute (cooldown), or the 24-hour cap is reached
+        — so the status and body cannot be used to enumerate accounts
+        (response timing may differ when a code is actually sent).
       requestBody:
         required: true
         content:

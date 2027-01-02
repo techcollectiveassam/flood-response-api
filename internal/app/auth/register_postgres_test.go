@@ -321,6 +321,106 @@ func TestResendVerificationEmailPostgres(t *testing.T) {
 
 	// Unknown accounts are a silent no-op.
 	require.NoError(t, service.ResendVerificationEmail(ctx, "nobody@example.org"))
+
+	// Rolling cap: seed enough recent codes to reach it, age them all past
+	// the cooldown (but inside the window), and confirm resend issues no
+	// further code.
+	for i := 0; i < maxVerificationCodesPerWindow; i++ {
+		hash := authpkg.HashOTP(testOTPSecret, email, fmt.Sprintf("%06d", 100000+i))
+		require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, hash, time.Now().Add(time.Hour)))
+	}
+	_, err = pool.Exec(ctx, `UPDATE email_verification_tokens SET created_at = now() - interval '2 minutes' WHERE user_id = $1`, user.ID)
+	require.NoError(t, err)
+
+	var totalCount int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM email_verification_tokens WHERE user_id = $1`, user.ID).Scan(&totalCount)
+	require.NoError(t, err)
+
+	require.NoError(t, service.ResendVerificationEmail(ctx, email))
+
+	var afterCount int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM email_verification_tokens WHERE user_id = $1`, user.ID).Scan(&afterCount)
+	require.NoError(t, err)
+	assert.Equal(t, totalCount, afterCount, "cap reached: no further code may be issued")
+}
+
+// TestVerifyEmailConcurrentPostgres races two redemptions of the same code:
+// both requests pass their initial reads while an external transaction
+// holds the user row lock, then exactly one may succeed and consume the
+// token; the other gets the generic invalid-code error.
+func TestVerifyEmailConcurrentPostgres(t *testing.T) {
+	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("AUTH_TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	repo := NewRepository(pool)
+	tokens := authpkg.NewTokenService(testJWTSecret, time.Minute)
+	service := NewService(repo, tokens, time.Hour, mailer.LoggingMailer{}, testOTPSecret)
+
+	mobile := fmt.Sprintf("9%09d", time.Now().UnixNano()%900_000_000+800)
+	email := fmt.Sprintf("concurrent-%s@example.org", mobile)
+	_, err = service.Register(ctx, RegisterRequest{Email: email, Mobile: mobile, Password: testRegistrationPassword})
+	require.NoError(t, err)
+
+	user, err := repo.GetUserByMobile(ctx, mobile)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM volunteers WHERE user_id = $1`, user.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID)
+	})
+
+	const code = "123456"
+	tokenHash := authpkg.HashOTP(testOTPSecret, email, code)
+	require.NoError(t, repo.CreateEmailVerificationToken(ctx, user.ID, email, tokenHash, time.Now().Add(10*time.Minute)))
+
+	// Hold the user row lock so both requests pass their initial account
+	// and token reads, then block inside their transactions.
+	holder, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer holder.Rollback(context.Background())
+	var lockedID int64
+	require.NoError(t, holder.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, user.ID).Scan(&lockedID))
+
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := service.VerifyEmail(ctx, VerifyEmailRequest{Email: email, Code: code})
+			results <- err
+		}()
+	}
+	time.Sleep(500 * time.Millisecond)
+	require.NoError(t, holder.Commit(ctx))
+
+	successes, failures := 0, 0
+	for i := 0; i < 2; i++ {
+		err := <-results
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrInvalidVerificationCode):
+			failures++
+		default:
+			t.Fatalf("unexpected concurrent redemption error: %v", err)
+		}
+	}
+	assert.Equal(t, 1, successes, "exactly one concurrent redemption may succeed")
+	assert.Equal(t, 1, failures, "the losing redemption gets the generic error")
+
+	var usedAt *time.Time
+	err = pool.QueryRow(ctx, `SELECT used_at FROM email_verification_tokens WHERE token_hash = $1`, tokenHash).Scan(&usedAt)
+	require.NoError(t, err)
+	assert.NotNil(t, usedAt)
+
+	var verifiedVia string
+	err = pool.QueryRow(ctx, `SELECT verified_via FROM users WHERE id = $1`, user.ID).Scan(&verifiedVia)
+	require.NoError(t, err)
+	assert.Equal(t, "email", verifiedVia)
 }
 
 func TestPrivilegedMembershipConcurrencyPostgres(t *testing.T) {
